@@ -39,8 +39,10 @@ mvn -B verify
 需要 Docker 时追加：
 
 ```powershell
-mvn -B "-Dastra.containers=true" verify
+mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify
 ```
+
+本地 Docker Engine 29 的最低 Docker API 为 1.40，而 Testcontainers 1.19.8 默认仍发 1.32；需要显式使用 `-Dapi.version=1.43`（或等价的受支持 API 版本）。这是测试启动参数，不改变模块依赖。
 
 这些测试是内存替身，不是真实数据库、事务、Redis、SSE 或跨模块联调。
 
