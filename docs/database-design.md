@@ -199,7 +199,7 @@ audit_log.actor_id ──> iam_user.id（可空=系统/登录失败等）
 
 #### `agent_tool_call`
 - 关键列：`run_id`、`tool_name`、`arguments`（JSON）、`call_status`（`PROPOSED/PENDING_APPROVAL/APPROVED/REJECTED/EXECUTING/SUCCEEDED/FAILED/CANCELLED`）、`read_only`、`result_summary`、`result_data`（JSON，脱敏/引用摘要）、`error_message`、`created_at/started_at/ended_at`。
-- 只读 Tool 直接执行（跳过审批状态）；写入 Tool 先写 `PENDING_APPROVAL` 并创建 `agent_tool_approval`，审批通过后 `EXECUTING → SUCCEEDED/FAILED`；拒绝/取消 → `CANCELLED`（或记录 REJECTED 状态在审批表）。
+- 只读 Tool 直接执行（跳过审批状态）；写入 Tool 先写 `PENDING_APPROVAL` 并创建 `agent_tool_approval`，审批通过后 `EXECUTING → SUCCEEDED/FAILED`；主动拒绝时审批决定与工具状态均为 `REJECTED`。待审批时过期或取消 Run，审批决定为 `REJECTED`，工具状态为 `CANCELLED`。两种路径都不执行业务写入。
 
 #### `agent_tool_approval`
 - 关键列：`tool_call_id`（唯一）、`user_id`（Run 所属用户）、`decision`（`APPROVED/REJECTED`，`NULL`=待审批）、`decided_at`、`expires_at`（审批 TTL，建议 10 分钟）、`note`、`created_at`。
@@ -219,7 +219,7 @@ audit_log.actor_id ──> iam_user.id（可空=系统/登录失败等）
 | 证据使用方式 | `wb_event_evidence.use_type` | `NORMAL/CONTEXT_ONLY` | 只读背景不计进展、不可引用 |
 | Agent 运行状态 | `agent_run.run_status` | `RUNNING/WAITING_APPROVAL/SUCCEEDED/FAILED/CANCELLED/TIMEOUT` | Harness 状态机 |
 | Tool 调用状态 | `agent_tool_call.call_status` | `PROPOSED/PENDING_APPROVAL/APPROVED/REJECTED/EXECUTING/SUCCEEDED/FAILED/CANCELLED` | 写入 Tool 必须经审批 |
-| 审批决定 | `agent_tool_approval.decision` | `NULL/APPROVED/REJECTED` | NULL=待审批；过期由应用置超时/取消并回传 Agent |
+| 审批决定 | `agent_tool_approval.decision` | `NULL/APPROVED/REJECTED` | NULL=待审批。主动拒绝、过期、待审批时取消 Run 均记 REJECTED，按工具状态区分原因 |
 | 审计结果 | `audit_log.result` | `SUCCESS/FAILED/DENIED` | 审计查询筛选维度 |
 
 ### 4.1 关键状态流转（与领域模型 §4 一致）

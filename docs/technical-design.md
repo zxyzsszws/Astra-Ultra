@@ -296,14 +296,14 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 
 | 服务 | 镜像/构建 | 端口 | 说明 |
 |---|---|---|---|
-| `mysql` | `mysql:8.0` | 内部 3306（本地开发可映射 13306） | 数据卷 `astra-mysql-data`；初始化仅创建库/用户；schema 由 Flyway/脚本控制；healthcheck `mysqladmin ping` |
+| `mysql` | `mysql:8.0` | 内部 3306（本地开发可映射 13306） | 数据卷 `mysql-data`，初始化仅创建库和用户。Flyway 建表，健康检查用应用账号执行 `SELECT 1` |
 | `redis` | `redis:7-alpine` | 内部 6379 | 数据卷可持久化；不对外暴露（生产）；healthcheck `redis-cli ping` |
 | `backend` | 多阶段构建 Maven→JRE（`eclipse-temurin:17-jre`） | 内部 8080 | 依赖 mysql/redis healthcheck；环境变量注入配置；JVM 内存参数按环境设置；健康检查 `/actuator/health`（仅内网） |
-| `frontend` | Node 构建 `dist` → `nginx:1.27-alpine` | 80（对外） | 静态资源 + 反向代理 `/api`、SSE、`/actuator` 不外露；SPA history fallback |
+| `frontend` | Node 构建 `dist` → `nginx:1.27-alpine` | 80（默认映射至 127.0.0.1:8080） | 静态资源 + 反向代理 `/api`、SSE、`/actuator` 不外露；SPA history fallback |
 | 可选 `backup` | 定时 dump（非 P0 必需） | — | 演示环境可手动 `mysqldump` |
 
-- 开发模式：`docker compose up -d mysql redis`；后端本机 `mvn -pl astra-app -am spring-boot:run`；前端 `npm run dev`（Vite 代理 `/api` 到 `http://localhost:8080`）。
-- 演示/一键模式：`docker compose up -d --build`；首次启动后执行 Flyway 自动建表；样例数据由启动脚本或手动导入（`database/02_seed_sample.sql`），生产 profile 不自动导入样例。
+- 开发模式：按 [启动说明](../README.md) 初始化环境，`docker compose -f compose.yaml -f compose.dev.yaml up -d --wait mysql redis`，本机后端连接回环端口 13306、16379；前端 `npm run dev`（Vite 代理 `/api` 到 `http://localhost:8080`）。
+- 演示/一键模式：`docker compose up -d --build --wait --wait-timeout 240`；首次启动后执行 Flyway 自动建表；样例数据由启动脚本或手动导入（`database/02_seed_sample.sql`），生产 profile 不自动导入样例。
 - Nginx 关键配置：
   - `location /api/` → `proxy_pass http://backend:8080;`，SSE 路径关闭 `proxy_buffering`、`proxy_read_timeout 600s`、HTTP/1.1；
   - `location /` → `try_files $uri $uri/ /index.html;`；
@@ -367,10 +367,10 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 
 ### 8.4 CI/质量门禁（建议流水线）
 
-1. **backend**：`mvn -B verify`（编译 + 单元 + ArchUnit + 集成；无 Docker 的本地环境可跳过 Testcontainers 标签并提示）；Checkstyle/Spotless 可选但建议启用格式化检查。
+1. **backend**：`mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify`（编译、单元、ArchUnit、容器集成）；Checkstyle/Spotless 可选但建议启用格式化检查。
 2. **frontend**：`npm ci` → `npm run lint`（ESLint + vue-tsc）→ `npm run test:unit` → `npm run build`。
 3. **契约/接口**：启动 compose 测试栈 → Flyway+seed → 运行契约校验 + Playwright E2E 核心流程（main 合并前或 nightly）。
-4. **合并要求**：至少 1 名其他模块负责人 review（验收角色把关）；模块边界/权限/审批相关改动必须有对应测试；禁止跳过质量门禁直接合入 main（紧急情况需记录原因）。
+4. **合并要求**：验收角色核对 PR 的三项 CI 和阻断缺陷，无需人工批准；模块边界/权限/审批相关改动必须有对应测试；禁止跳过质量门禁直接合入 main（紧急情况需记录原因）。
 
 ---
 

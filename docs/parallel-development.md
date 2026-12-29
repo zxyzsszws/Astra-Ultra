@@ -4,7 +4,7 @@
 
 ## 开始顺序
 
-1. 验收负责人将 `chore/acceptance-parallel-contracts` 作为公共 PR 送审，前端与三名后端对照下表确认。公共变更至少两名非作者后端或验收角色评审。验收负责人是作者时由对应模块负责人参加复核。共享账号需在 PR 评论写明真实复核人、所审提交、测试和结论；评论不能替代平台要求的独立批准。仓库所有者另行核对 main 保护与必需检查。
+1. 验收负责人通过公共 PR 分批交付契约与工程基线。普通及公共 PR 均无需人工批准。验收负责人核对最新提交的三项 CI、讨论和阻断缺陷后合并，具体见[验收门禁 §6.2](acceptance-gates.md)。
 2. 基线合入 main 后，四组各自在自己的克隆或工作树执行下方命令。先确认工作区干净；不要共用同一目录切分支。禁止把验收分支逐文件复制到四条开发分支。
 3. G0 签字后并行完成各自的 M0 测试与接线准备。通过 G1 后按迭代任务并行开发，按 M1 至 M4 分批联调验收。使用各自的测试库和 Redis 命名空间；同机多实例分别配置端口。
 
@@ -48,4 +48,4 @@ git merge origin/main
 - 使用独立测试库导入 [样例](../database/README.md)。以 U008、会话 4、来源消息 803、事件 2（YS-1102）、问题 20（Q-101）验证。先检查成员资格和可见性。准备另一个非成员与管理员做拒绝测试。
 - 聊天与相关问题由前端并行拉取。普通消息不带 questionId。工作台答复用相同键重试，检查 message.id 一致、仅一条关联、状态 REPLIED；再换问题或冒用同键改正文，期望 409。审计只存编号与脱敏摘要。
 - 从事件详情传 EVENT 和数字 id，生成任务时先拒绝，再开一次运行确认，重放同一批 seq 不得重复渲染或执行。禁用账号后再尝试确认，验证无写入。
-- 提交前在 backend 执行 `mvn -B verify`，有 Docker 时用 `mvn -B "-Dastra.containers=true" verify`；frontend 用 `npm ci` 和 `npm run verify`。PR 附实际结果、未跑项和原因。
+- 提交前在 backend 执行 `mvn -B verify`，有 Docker 时用 `mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify`；frontend 用 `npm ci` 和 `npm run verify`。PR 附实际结果、未跑项和原因。

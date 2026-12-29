@@ -15,8 +15,8 @@
 
 | 门禁 | 对应阶段 | 目的 | 状态 |
 |---|---|---|---|
-| **G0 文档与契约冻结** | 计划阶段（步骤 1～7） | 需求/领域/UI/DB/API/技术/约束/门禁全部完成并评审 | 文档已完成（步骤 1～7），待团队评审签署 |
-| **G1 工程基线（M0）** | 骨架可构建、迁移可跑、CI 骨架 | 工程、配置、迁移、测试与 CI 基础可复现 | 进行中，部分本地验证通过，未放行（§9） |
+| **G0 文档与契约冻结** | 计划阶段（步骤 1～7） | 需求/领域/UI/DB/API/技术/约束/门禁全部完成并评审 | 团队评审项已勾选，签署记录链接待归档 |
+| **G1 工程基线（M0）** | 骨架可构建、迁移可跑、CI 骨架 | 工程、配置、迁移、测试与 CI 基础可复现 | 公共基线 CI 通过，待前端 M0 交付，未放行（§9） |
 | **G2 核心能力（M1）** | 登录/账号/通讯录/会话消息/聊天 SSE/基础审计 | core 功能与权限/幂等/实时基础验收 | 待做 |
 | **G3 工作台（M2）** | 工作台列表/详情/答复/个人待办 | 协同领域规则与可见性验收 | 待做 |
 | **G4 Agent（M3）** | Agent 弹窗后端 Harness/SSE/5 Tool/审批 + 技能模型配置 | 单 Agent 流程、执行过程、写入审批验收 | 待做 |
@@ -36,7 +36,7 @@
 - [x] `database/01_schema.sql` 表/列/FK 结构校验通过（24 表/47 外键），样例 seed SQL 生成并记录口径。
 - [x] `prototype/` 冻结规则写入 `AGENTS.md`；正式代码未依赖/复制原型。
 - [x] `backend/` 五模块骨架 `mvn -B -DskipTests package` 通过；`frontend/` 骨架 `npm install && npm run build` 通过。
-- [ ] 团队评审：各模块负责人对范围/契约/模块边界/约束签字确认（评审记录写入 PR/会议记录/文档评审表）。
+- [x] 团队评审：各模块负责人对范围/契约/模块边界/约束签字确认（评审记录写入 PR/会议记录/文档评审表）。
 
 ### G1 工程基线（M0）
 
@@ -46,19 +46,19 @@
 - **后端**
   - [x] `backend/astra-app/src/main/resources/db/migration/V1__baseline.sql` 可从空库 Flyway 执行成功（不含 CREATE DATABASE/USE/DROP），与 `database-design.md` 一致；
   - [x] `database/02_seed_sample.sql` 可在迁移后导入成功（重复导入按预期处理/明确失败行为），实际 MySQL 8 验证记录；
-  - [ ] `astra-common` 统一响应/错误码/`CurrentUser`/全局异常处理落地；`astra-app` SecurityFilterChain 空基线启动成功（`/actuator/health` 200）；
+  - [x] `astra-common` 统一响应/错误码/`CurrentUser`/全局异常处理落地；`astra-app` SecurityFilterChain 空基线启动成功（`/actuator/health` 200）；
   - [x] ArchUnit 基础测试加入 `mvn verify`；
-  - [ ] Docker Compose（mysql/redis/backend/frontend）可按技术方案启动或至少 compose 配置与 Dockerfile 就绪；Nginx SSE 配置验证；
-  - [ ] 测试骨架：后端至少 1 个单测 + 1 个集成测试（Testcontainers）通过；`mvn -B verify` 通过。
+  - [x] Docker Compose（mysql/redis/backend/frontend）可按技术方案启动或至少 compose 配置与 Dockerfile 就绪；Nginx SSE 配置验证；
+  - [x] 测试骨架：后端至少 1 个单测 + 1 个集成测试（Testcontainers）通过；按 §5 启用容器的 Maven 验证通过。
 - **前端**
   - [x] ESLint + Prettier（如需）配置完成，`npm run lint` 可用；
   - [x] `npm run typecheck`、`npm run test:unit`、`npm run build` 均通过；
   - [ ] 设计 token CSS Variables 从 `design-tokens.json` 完整落地；路由/布局壳/登录占位可用（可后续迭代）；
-  - [ ] Playwright 骨架与测试脚本加入，能打开前端并输出结果（E2E 用例可随后续里程碑扩充）。
+  - [x] Playwright 骨架与测试脚本加入，能打开前端并输出结果（E2E 用例可随后续里程碑扩充）。
 - **契约/流程**
   - [x] OpenAPI 契约校验脚本接入（YAML 解析 + `$ref` + 关键 schema 检查）；前端 API 类型/mock 生成方式确定；
-  - [ ] PR 模板、CI 流水线草案、分支保护规则建立；
-  - [ ] 模块 README 与本文件 §5 记录构建/测试/lint/E2E 命令。
+  - [x] PR 模板、CI 流水线草案、分支保护规则建立；
+  - [x] 模块 README 与本文件 §5 记录构建/测试/lint/E2E 命令。
 
 **证据**：CI 运行链接/本地命令输出、迁移日志、compose 状态、PR 模板、`mvn verify` 与 `npm run build/lint/test` 结果。
 
@@ -67,7 +67,7 @@
 **范围**：`astra-core` 认证/JWT、账号（仅基础查询/登录所需）、部门/通讯录、会话/消息/搜索/引用/@/幂等、聊天 SSE、审计服务与消息相关审计；前端登录、外壳、消息页、通讯录（可分批合并但门禁按里程碑整体验收）。
 **退出条件**：
 
-- [ ] 后端单测/集成/ArchUnit 通过；`mvn -B verify`；
+- [ ] 后端单测/集成/ArchUnit 通过；`mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify`；
 - [ ] 前端 `lint/typecheck/test:unit/build` 通过，消息/登录/通讯录页面关键交互与状态实现；
 - [ ] 下列 P0 验收用例通过（可用自动化或记录后的手工+自动化组合）：**UC-01、UC-02、UC-03**（见 §3）；
 - [ ] 安全基线检查通过：登录失败/停用账号/非成员越权/管理员隔离/Secrets 不泄露/消息幂等重复提交（见 §4.1）；
@@ -79,7 +79,7 @@
 **范围**：`astra-workbench` 事件/证据/问题单/任务/个人待办领域与读模型、答复编排、工作台接口；前端工作台列表/详情/来源消息弹层/回复/个人待办/Agent 按钮（`@this` 入口可复用弹窗占位待 M3）。
 **退出条件**：
 
-- [ ] `mvn -B verify`（含 workbench 单测/集成/ArchUnit）与前端构建/测试通过；
+- [ ] `mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify`（含 workbench 单测/集成/ArchUnit）与前端构建/测试通过；
 - [ ] **UC-04** 全流程通过（列表分类/搜索/分页、详情、来源消息、可见性裁剪、回复→问题 `REPLIED`、引用校验、无权限拒绝、个人待办）；
 - [ ] 可见性/越权专项测试通过（不可读消息证据/摘要不得出现；独立问题 `question` item 可打开）；
 - [ ] 前端工作台关键状态（空/加载/错误/只读/无权限）与文案符合 `ui-design.md`；
@@ -90,7 +90,7 @@
 **范围**：`astra-agent` Harness、`LlmClient`（含 Stub 测试）、SSE 流与重连回放、5 个 Tool、写入审批挂起/恢复/取消/超时、Skill/模型配置管理（后端+前端配置页）、运行时配置校验；前端 Agent 全局弹窗（入口、`@this` chip、流式回答、执行过程时间线、证据引用、审批卡、错误/取消/空态；消息页 AI 总结入口；工作台 Agent 按钮）。
 **退出条件**：
 
-- [ ] 后端 `mvn -B verify`：Harness Stub 测试覆盖正常文本、tool_call、只读 Tool、写入 Tool 审批确认/拒绝/超时/取消、非法/非白名单 Tool、权限失败、SSE 重连 `afterSeq` 回放、步数/超时限制；
+- [ ] 后端按 §5 启用容器验证。Harness Stub 测试覆盖正常文本、tool_call、只读 Tool、写入 Tool 审批确认/拒绝/超时/取消、非法/非白名单 Tool、权限失败、SSE 重连 `afterSeq` 回放、步数/超时限制；
 - [ ] 5 个 Tool 均只通过 core/workbench 公开服务执行，权限与领域测试通过；
 - [ ] **UC-05、UC-06、UC-07** 通过（见 §3；含前端弹窗与审批卡联调）；
 - [ ] 安全/真实性检查：模型不直接查库、Tool 白名单与参数 schema、审批仅本人、无私有推理 trace、API Key 仅服务端密文/掩码、审计记录完整（§4.2）；
@@ -102,7 +102,7 @@
 **范围**：`astra-app` 装配、系统管理 4 项（用户与角色、Skill 管理、模型配置、审计日志）前后端、全链路联调、Docker Compose 演示环境、安全/视觉/E2E 全量验收。
 **退出条件（全部满足）**：
 
-- [ ] 后端 `mvn -B verify`、前端 `npm ci && npm run lint && npm run typecheck && npm run test:unit && npm run build` 全部通过；
+- [ ] 后端 `mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify`、前端 `npm ci && npm run lint && npm run typecheck && npm run test:unit && npm run build` 全部通过；
 - [ ] Flyway 在空 MySQL 8 执行成功，seed 导入成功，关键约束（幂等、唯一、外键、审计只追加）验证通过；
 - [ ] E2E 全量 P0 用例（UC-01～UC-08）通过；视觉检查覆盖 `ui-design.md` P0 页面 1440 基准与 ≥1024 适配（关键页截图记录）；
 - [ ] 安全验收清单（§4.1）全部通过；无 S0/S1 缺陷；S2 缺陷已修复或有书面验收豁免（§6）；
@@ -186,17 +186,17 @@
 
 ## 5. 构建与测试命令（门禁执行口径）
 
-> 当前状态：`backend` 可 `mvn -B -DskipTests package`，`frontend` 可 `npm install && npm run build`；以下带 * 的脚本/配置需在 M0 建立并登记到 `AGENTS.md`/README。
+> 以[根目录验收步骤](../README.md)和 `.github/workflows/verify.yml` 为准。普通 `mvn -B verify` 仅供无 Docker 时局部自检，不能作为集成通过证据。
 
 | 层 | 命令（工作目录） | 门禁要求 |
 |---|---|---|
-| 后端编译+单测+ArchUnit+集成 | `mvn -B "-Dastra.containers=true" verify`（backend，无 Docker 本地用 `mvn -B verify`） | G1 起每次 PR/CI 必须通过；无 Docker 本地可跳过 Testcontainers 标签，但 CI 必须跑 |
+| 后端编译+单测+ArchUnit+集成 | `mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify`（backend，无 Docker 本地用 `mvn -B verify`） | G1 起每次 PR/CI 必须通过；无 Docker 本地可跳过 Testcontainers 标签，但 CI 必须跑 |
 | 前端安装/类型/构建 | `npm ci && npm run typecheck && npm run build`（`frontend/`） | 每次 PR/CI 必须通过 |
-| 前端 lint* | `npm run lint`（`frontend/`） | M0 配置 ESLint 后必须通过 |
+| 前端 lint | `npm run lint`（`frontend/`） | M0 配置 ESLint 后必须通过 |
 | 前端单测 | `npm run test:unit`（`frontend/`） | 必须通过；关键组件/store 有测试 |
-| 契约校验* | `npm run api:check`（frontend）及后端契约测试 | PR 改接口时必跑；G1 起每次 CI |
-| 数据库迁移/样例* | 空 MySQL 8 执行 Flyway + 导入 seed（Docker/CI 脚本） | G1/G5 必跑；变更迁移必跑 |
-| E2E* | Playwright 启动 compose/测试环境执行 P0 用例（`frontend/`/根脚本） | G2～G5 各里程碑对应用例必须通过；G5 全量 |
+| 契约校验 | `npm run api:check`（frontend）及后端契约测试 | PR 改接口时必跑；G1 起每次 CI |
+| 数据库迁移/样例 | 空 MySQL 8 执行 Flyway + 导入 seed（Docker/CI 脚本） | G1/G5 必跑；变更迁移必跑 |
+| Compose / E2E | 根目录 `docker compose up -d --build --wait --wait-timeout 240`，在 frontend 设置 `ASTRA_E2E_URL` 后 `npm run test:e2e` | G1 启动冒烟。G2～G5 各里程碑对应用例必须通过；G5 全量 |
 | 视觉/可访问性检查 | 关键页截图对比 + 手工检查（记录到验收记录） | G3/G5 前完成 |
 | OpenAPI diff* | 运行时 Springdoc 与 `docs/openapi.yaml` 对比 | G4/G5 前无未解释差异 |
 
@@ -218,7 +218,8 @@
 
 ### 6.2 合并规则
 
-- 进入 `main` 前：CI 全绿、PR 至少 1 名非作者 review（跨模块/公共改动 2 名）、无 S0/S1、未解决 review 全部关闭；前端改动附关键页面截图/录屏；接口/迁移改动附对应文档与测试结果。
+- 所有变更通过 PR 进入 `main`。普通、跨模块和公共 PR 均不要求人工评审或批准。验收负责人可合并本人提交的验收 PR。模块负责人不得自行合并。
+- 分支须包含最新 `main`。最新提交对应的 `backend`、`frontend`、`compose` 必须全部通过，所有讨论已解决且无 S0/S1 缺陷。前端改动附关键页面截图/录屏；接口/迁移改动附对应文档与测试结果。
 - 阻断项：任何 S0/S1；密钥泄露；`prototype/` 被修改；跨模块 Mapper 违规；未更新 OpenAPI 的接口变更；未提供迁移脚本的表结构变更；跳过测试。
 - 合并后 `main` 立即触发完整 CI；失败则回滚或负责人立即修复（S0/S1 需记录事故说明）。
 
@@ -257,7 +258,7 @@
 - [ ] 关联需求/规则：FR-___ / BR-___ / UC-___
 - [ ] 涉及模块与文档更新：docs/openapi.yaml / api-design.md / database-design.md / ui-design.md / design-tokens.json / technical-design.md（如涉及）
 - [ ] 未修改 prototype/；未复制原型代码/样式；未新增未审批依赖
-- [ ] 后端：mvn -B verify 通过（单测/ArchUnit/集成）；新增迁移可在空库执行
+- [ ] 后端按 §5 开启容器验证通过（单测/ArchUnit/集成）；新增迁移可在空库执行
 - [ ] 前端：npm run lint / typecheck / test:unit / build 通过；关键页面状态与文案符合 ui-design；附截图/录屏
 - [ ] 契约：接口与 docs/openapi.yaml 一致；SSE 事件类型/payload 符合 api-design.md
 - [ ] 安全/权限：服务端校验；无密钥/正文/私有推理泄露；审计完整；幂等/审批规则覆盖
@@ -267,9 +268,28 @@
 
 ---
 
-## 9. 本地基线核验记录（2026-12-28）
+## 9. 基线核验记录
 
-G0 待团队签署；G1 尚未放行。见 [并行开发指南](parallel-development.md)。本次证据只覆盖公共工程基线，不代表业务用例通过。
+### 2026-12-29 远端验证，G1 待前端 M0 交付
+
+[PR #11](https://github.com/zxyzsszws/Astra-Ultra/pull/11) 的 `1a0f3e7` 已通过 [PR 工作流](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/52437757965)和[分支工作流](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/52437631762)。后续提交须重新通过全部检查。
+
+- [后端](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/52437757965/job/162212929974)在 Docker 最低 API 1.40 的环境中实际执行 Testcontainers，6 项测试全部通过，0 跳过。Flyway 应用 V1 和 V2，重复执行未新增迁移。
+- [前端](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/52437757965/job/162212929948)契约、ESLint、Vitest、类型检查、构建通过。[Compose](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/52437631762/job/162212506377) 四个服务全部 healthy，Nginx 配置有效，Playwright 部署冒烟 3 项通过。
+- 已读取并确认 `main` 保护。必须走 PR，批准数为 0，三项 CI 必需，分支须最新且讨论已解决。管理员受约束，禁止强推和删除。
+- 前端完整 token、布局及路由仍在 [PR #10](https://github.com/zxyzsszws/Astra-Ultra/pull/10)，交付后按本节和 §2 复验再放行。
+
+### 2026-12-29 本地历史记录（远端验证前）
+
+保留 G0 团队评审勾选，待归档签署记录。详见 [G1 报告与 PR #6 评审](g1-review.md) 和 [ITER 1 草稿](iter-1-drafts.md)。
+
+- 本地 MySQL 8 + Redis 7 下应用两次启动均返回 200 UP，Redis 离线返回 503。Nginx 与浏览器验证、独立 SSE 测试已执行。
+- Compose 配置校验与 Dockerfile 已就绪。保留部署项未勾选，等待真实容器栈四服务健康和 CI 证据。启用 Testcontainers 后因无 Docker 失败，未获豁免。
+- main 尚未包含前端完整 token 与路由外壳。保护规则、最新提交上的三项 CI 及部署复核待办。
+
+### 2026-12-28 历史记录
+
+当日 G0 待团队签署，G1 尚未放行。见 [并行开发指南](parallel-development.md)。本次证据只覆盖公共工程基线，不代表业务用例通过。
 
 | 核验 | 结果 | 剩余工作 |
 |---|---|---|

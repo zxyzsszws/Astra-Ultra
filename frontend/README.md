@@ -23,4 +23,4 @@ src/
 - `src/styles/tokens.css` 仅为占位，实现时以 `docs/design-tokens.json` 为准。
 - 推荐 Node 24.15+。在 frontend 运行 `npm ci`，开发使用 `npm run dev`，Vite 将 /api 代理到 localhost:8080。
 - `npm run verify` 串行检查 OpenAPI、生成类型、ESLint、Vitest 和包含 vue-tsc 的构建。契约调整后运行 `npm run api:generate` 并提交生成文件。用 `import type { operations, components } from './generated'` 在 src/api 内引用。
-- 后续接入 Playwright。跨组约定见 [并行开发指南](../docs/parallel-development.md)。
+- 构建后执行 `npx playwright install chromium` 和 `npm run test:e2e`，默认启动 Vite preview。设置 `ASTRA_E2E_URL` 时直接测试部署入口及反向代理，见[完整命令](../README.md)。跨组约定见 [并行开发指南](../docs/parallel-development.md)。

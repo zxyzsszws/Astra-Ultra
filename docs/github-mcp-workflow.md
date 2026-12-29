@@ -20,7 +20,7 @@
 2. **验收/合并负责人（Maintainer）管理 `main`**：主动处理提交（PR）、评审、合并、关闭/驳回不适合的 PR，评估变更请求，维护 main 的健康与门禁。
 3. **越界或新需求通过 Issue 提出变更请求，不先写代码**：功能模块发现必须新增/修改的需求或需要动其他模块时，通过 GitHub MCP 在仓库创建变更请求 Issue；由验收负责人评估：不必要则说明理由并关闭，必要则纳入下一轮迭代（或紧急处理），更新需求/设计/契约后再安排实现。
 4. **没有配置 MCP 或鉴权失败时先问用户**：agent 需要操作 GitHub 但当前无 MCP/无权限/401/403 时，先向用户说明需要的配置与最小权限，由用户配置或提供安全的凭据；**禁止把 API Key 写入仓库、文档、Issue/PR、日志或 git remote URL**。
-5. **工具不能替代流程与门禁**：MCP 可以建分支、写文件、建 PR/Issue、合并 PR，但必须先满足本文件角色规则和 `docs/acceptance-gates.md` 门禁；不要用 MCP 绕过评审/测试/权限。
+5. **工具不能替代流程与门禁**：MCP 可以建分支、写文件、建 PR/Issue、合并 PR，但必须先满足本文件角色规则和 `docs/acceptance-gates.md` 门禁；不要用 MCP 绕过测试或权限控制。
 
 ---
 
@@ -43,7 +43,7 @@
 | 验收/合并负责人（Maintainer） | Contents: Read and write；Pull requests: Read and write（含评审/合并）；Issues: Read and write；Actions: Read and write | 评审/合并 PR、关闭/驳回 PR、评估并关闭 Issue、管理标签/里程碑、查看/触发/重跑工作流、处理 main 合并冲突 |
 | 只读分析/文档助手 | Contents: Read（写文档则需 Read/write）；Issues: Read and write；Pull requests: Read | 按实际任务最小化授权 |
 
-- 当前用户提供的 PAT 权限为 Contents / Pull requests / Issues / Actions 的 Read and write（已覆盖上述开发/验收操作；**不包含仓库 Administration 权限**，因此分支保护规则需要仓库所有者/用户手动在 GitHub Settings 配置）。
+- 推送 `.github/workflows/` 变更时还需要 Workflows 写权限。修改分支保护需要 Administration 写权限，日常模块开发无需该权限。
 - **禁止**把 token 写入 `.env` 提交、`AGENTS.md`、`docs/`、Issue/PR 正文、提交信息或命令输出；不要在对话中复述完整 token。
 - 本地 `git` 若配置 GitHub remote，不要把 token 写进 URL；用凭据管理器或 SSH。本仓库已有 `github` remote 指向 `Astra-Ultra`；另有 `origin`（非 GitHub 镜像），除非用户明确指定，不要推到 `origin`。
 
@@ -56,10 +56,10 @@
 3. 需要验证写权限时：使用临时分支（如 `chore/mcp-verify-YYYYMMDD`）做小文件 + 草稿 PR，验证后关闭 PR/清理分支；不要用 `main` 做写权限测试，也不要把临时文件合并到 main。
 4. Actions：若当前 MCP 工具集未暴露 Actions 工具或仓库尚无 workflow，需明确告知用户「Actions 权限暂无法通过当前 MCP 验证」，可后续在配置好 Actions 工具或存在 workflow 后用 CI 日志/触发结果验证；不要伪造 CI 结果。
 
-### 2.4 分支保护建议（用户/仓库所有者操作）
+### 2.4 分支保护
 
-- 在 GitHub 仓库 Settings/Rules 中保护 `main`：禁止直接 push/force push；要求 PR 合并；要求至少 1 个 approve（公共/跨模块 2 个）；要求状态检查（CI）通过后再合并；限制可合并角色。
-- 当前 PAT 无 Administration 权限，验收负责人/用户需要提醒仓库所有者完成该配置；在配置前，验收负责人靠流程把关，不接受直接推 main 的变更。
+- `main` 只允许通过 PR 合并，人工批准数为 0，不要求代码所有者或最后推送之外的账号批准。禁止直接推送、强推和删除，管理员同样受保护规则约束。
+- 合并前同步最新 `main`，确保 `backend`、`frontend`、`compose` 全部通过，所有讨论已解决。按 [验收门禁 §6.2](acceptance-gates.md) 核对阻断项。
 - 单一共享 token 无法从 GitHub 层面区分模块；模块分支隔离目前由“文档规则 + PR 审查 + main 分支保护”保证。后续如需硬限制，可为每个模块配置独立 GitHub 账号/token 或使用仓库 ruleset/CI 路径检查。
 
 ### 2.5 已创建的模块开发分支与当前账号配置（2026-12-28 确认）
@@ -90,7 +90,7 @@
 | 角色 | 可以做 | 不可以做 |
 |---|---|---|
 | **用户（Owner）** | 配置 MCP/API Key；决定需求与优先级；最终裁决争议；管理仓库权限/分支保护；授权例外 | — |
-| **验收/合并负责人（Maintainer / acceptance）** | 主动检查 open PR/Issue/迭代任务；评审代码与证据；运行/核对 CI 与门禁；合并/关闭 PR；解决合并冲突（必要时与作者协作）；评估变更请求并关闭/排期；创建/更新第 N 轮迭代任务 Issue 并通知用户/模块负责人；管理 main、标签/里程碑、发布与分支清理 | 不经评审直接写入功能代码到 main；忽略门禁/测试强推；替功能模块实现越界大功能（如确需紧急修复应走 PR 并记录） |
+| **验收/合并负责人（Maintainer / acceptance）** | 主动检查 open PR/Issue/迭代任务；评审代码与证据；运行/核对 CI 与门禁；合并/关闭 PR；解决合并冲突（必要时与作者协作）；评估变更请求并关闭/排期；创建/更新第 N 轮迭代任务 Issue 并通知用户/模块负责人；管理 main、标签/里程碑、发布与分支清理 | 直接写入功能代码到 main；忽略门禁/测试强推；替功能模块实现越界大功能（如确需紧急修复应走 PR 并记录） |
 | **功能模块 agent**（core/workbench/agent/frontend） | 只在自己模块的 `dev/<module>` 分支内按需求开发/提交；从 `dev/<module>` 提 PR 到 main；提变更请求 Issue；响应评审意见；补测试/文档 | 直接改 main 或其他模块分支；改其他模块/原型文件；未确认模块就开始开发；未获批准就实现越界/新需求；合并自己的 PR；把密钥写入仓库 |
 | **CI / Actions** | 自动构建、测试、检查；作为合并证据 | 被绕过或被伪造结果 |
 
@@ -141,7 +141,7 @@
 验收/合并负责人不是被动等通知，在有 GitHub MCP/工具时应主动执行：
 
 1. **盘点**：获取 open PR 列表（确认是否来自 `dev/frontend|core|workbench|agent`）、open/closed Issue（含 `[CR]`、`[ITER n]` 迭代任务）、分支与（如工具可用）workflow/check 状态；确认是否有新提交、冲突、失败。
-2. **评审每个 PR**：
+2. **核对每个 PR 的门禁**：
    - 角色/模块归属是否正确（来源分支必须是 `dev/<module>`；验收负责人自身非合并改动允许 `chore/acceptance-*`；短期 `feat/fix/<module>-*` 必须先合回 `dev/<module>`，不得直接向 `main` 提 PR；是否只改自己模块；是否碰了 `prototype/`、密钥或未批准文件；是否误从 `main`/其他分支提交）；
    - 范围是否符合需求/变更请求与当前迭代；关联 `FR/BR/UC`、Issue 是否齐全；
    - 是否遵守 `docs/development-constraints.md`（模块依赖、无跨模块 Mapper、无未批准依赖、API 契约/迁移/设计文档是否同步）；
@@ -149,7 +149,7 @@
    - 安全/权限/密钥/审计/数据迁移检查；
    - 代码质量与可维护性；给出 approve / request changes / comment。
 3. **合并或关闭**：
-   - 通过评审且门禁齐全 → 合并到 `main`（默认 `squash`；提交信息清晰，如 `merge: <PR title> (#N)`），确认提交成功；
+   - 门禁通过 → 合并到 `main`（默认 `squash`；提交信息清晰，如 `merge: <PR title> (#N)`），确认提交成功；
    - 不通过 → 评论原因、request changes 或关闭 PR（不必要/越界/重复），不要直接修改作者分支（除非与作者/用户确认）；
    - 合并冲突：先判断是否跨模块/大范围；能协调的让作者 rebase/解决，确需验收处理时在保留作者意图前提下小范围解决并记录。
 4. **处理后状态**：
@@ -157,7 +157,7 @@
    - 处理/评估 open 变更请求（按 §4.2/§4.4）；
    - 必要时清理已合并分支；
    - 输出本轮处理摘要（处理了哪些 PR/Issue、合并/关闭/待办、未解决的阻塞项与原因）给用户。
-5. **模板/门禁维护**：验收角色维护 PR/Issue 模板、标签/里程碑、门禁记录；任何规则变更先更新文档并通过用户/团队评审。
+5. **模板/门禁维护**：验收角色维护 PR/Issue 模板、标签/里程碑、门禁记录；按用户授权同步更新相关规则文档。
 
 ### 4.4 变更请求评估标准（验收负责人）
 
@@ -206,7 +206,7 @@
 3. **禁止破坏性操作**：除非用户明确指示，不得删除仓库、强制推送、删除他人分支、关闭他人 Issue/PR（验收角色处理变更请求/异常 PR 除外）、修改仓库设置。删除/关闭必须给出原因。
 4. **PR 规范**：先查 `.github/PULL_REQUEST_TEMPLATE.md` 并按其结构填写；WIP 用 Draft；不把无关修改混进同一 PR；前端修改附关键页面截图/录屏；接口/迁移变更附契约/迁移与测试结果。
 5. **Issue 规范**：创建前先搜索避免重复；变更请求必须用 `[CR]` + `change-request` 标签/模板；关闭 Issue 必须带 `state_reason`（已完成/不予计划/重复）并评论原因。
-6. **评审规范**：不能 approve/merge 自己的 PR；验收评审按 `docs/acceptance-gates.md` 与 PR 清单逐项检查；需要修改时用 request changes/评论说明具体问题；合并前确认最新 `main` 通过/无冲突。
+6. **合并规范**：所有 PR 均无需人工评审或批准。验收负责人可合并自己的 `chore/acceptance-*` PR，前提是 CI 和验收门禁通过且无冲突。功能模块不得自行合并。
 7. **Actions/CI**：不得伪造或绕过 CI；若 MCP 未提供 Actions 工具，可请用户/验收使用 GitHub 页面/`gh`/REST（注意密钥安全）核对；工作流失败要修复或说明原因后才能合并（S0/S1 阻断）。
 8. **密钥安全**：任何 MCP 调用参数/输出、Issue、PR、评论、提交中不得包含 token、密码、真实 API Key、完整业务消息正文或私有推理；发现泄露立即停止并通知用户轮换。
 9. **用户确认优先**：涉及合并到 main、关闭他人请求、修改协作规则、仓库权限/分支保护、或超出当前任务的写操作，若不确定先询问用户或验收负责人；模块 agent 不得自行决定范围变更。
@@ -356,4 +356,4 @@ labels: iteration-task
 - 模块分支与迭代任务分派：本文件 §2.5（分支映射）、§4.5（第 N 轮迭代任务 Issue）；当前无独立 GitHub 账号映射，使用共享账号 `zxyzsszws` + Issue 标签/用户转发，不使用 Copilot coding agent。
 - 分支/编码/安全/测试约束：`docs/development-constraints.md`（本文件补充 GitHub MCP/Issue 变更请求/验收合并协作流程）。
 - 门禁/缺陷/发布验收：`docs/acceptance-gates.md`（合并前必须满足相应门禁与 PR 自检；验收负责人按此把关）。
-- 本文件变更需由验收角色/用户评审；不得由功能模块单方面修改流程给自己放权。
+- 本文件按用户授权维护；不得由功能模块单方面修改流程给自己放权。

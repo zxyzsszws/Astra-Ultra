@@ -1,0 +1,6 @@
+# Opt in for a host JVM only. Never publish data ports on all interfaces.
+services:
+  mysql:
+    ports: ["127.0.0.1:13306:3306"]
+  redis:
+    ports: ["127.0.0.1:16379:6379"]

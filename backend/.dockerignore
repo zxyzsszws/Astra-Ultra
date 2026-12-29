@@ -1,0 +1,8 @@
+**
+!pom.xml
+!astra-*/
+!astra-*/pom.xml
+!astra-*/src/
+!astra-*/src/**
+**/.env*
+**/*.log

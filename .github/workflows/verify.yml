@@ -17,8 +17,20 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
-      - run: mvn -B -Dastra.containers=true verify
+      - run: docker version
+      - name: Verify with MySQL and Redis (docker-java on Testcontainers 1.19.8)
         working-directory: backend
+        run: mvn -B -U -Dastra.containers=true -Dapi.version=1.43 verify
+      - name: Require executed container smoke tests
+        working-directory: backend
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as et
+          report = et.parse("astra-app/target/surefire-reports/TEST-com.astra.app.DatabaseSmokeTest.xml")
+          suite = report.getroot()
+          if int(suite.attrib["tests"]) < 1 or any(int(suite.attrib[key]) for key in ("skipped", "errors", "failures")):
+              raise SystemExit("DatabaseSmokeTest missing, skipped or failed")
+          PY
 
   frontend:
     runs-on: ubuntu-latest
@@ -35,3 +47,37 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run verify
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Build, wait for all health checks and test the public entry point
+        run: |
+          python3 scripts/init-env.py
+          docker compose config --quiet
+          docker compose -f compose.yaml -f compose.dev.yaml config --quiet
+          docker compose up -d --build --wait --wait-timeout 240
+          docker compose exec -T frontend nginx -t
+          ASTRA_E2E_URL=http://127.0.0.1:8080 npm --prefix frontend run test:e2e
+      - name: Keep screenshots of failed public-page checks
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: startup-screenshots
+          path: frontend/test-results/**/test-failed-*.png
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Report service status and stop the ephemeral stack
+        if: always() && hashFiles('.env') != ''
+        run: |
+          docker compose ps -a
+          docker compose down -v

@@ -1,10 +1,17 @@
 package com.astra.app;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.utility.MountableFile;
 
@@ -14,8 +21,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DatabaseSmokeTest {
   @Test
   void migrateTwiceThenImportSampleIntoIsolatedDatabase() throws Exception {
-    try (var mysql = new MySQLContainer<>("mysql:8.0").withDatabaseName("astra_test")) {
+    try (var mysql = new MySQLContainer<>("mysql:8.0").withDatabaseName("astra_test");
+         var redis = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379)) {
       mysql.start();
+      redis.start();
       var flyway = Flyway.configure()
           .dataSource(mysql.getJdbcUrl(), mysql.getUsername(), mysql.getPassword()).load();
       flyway.migrate();
@@ -31,6 +40,23 @@ class DatabaseSmokeTest {
            var rows = query.executeQuery("SELECT COUNT(*) FROM chat_message")) {
         assertThat(rows.next()).isTrue();
         assertThat(rows.getInt(1)).isEqualTo(10000);
+      }
+
+      // Start the real server against the same migrated database, with no test-only beans.
+      try (var app = SpringApplication.run(AstraApplication.class,
+          "--server.address=127.0.0.1", "--server.port=0",
+          "--spring.datasource.url=" + mysql.getJdbcUrl(),
+          "--spring.datasource.username=" + mysql.getUsername(),
+          "--spring.datasource.password=" + mysql.getPassword(),
+          "--spring.data.redis.host=" + redis.getHost(),
+          "--spring.data.redis.port=" + redis.getMappedPort(6379),
+          "--spring.data.redis.password=", "--management.health.redis.enabled=true")) {
+        int port = ((ServletWebServerApplicationContext) app).getWebServer().getPort();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/health"))
+            .timeout(java.time.Duration.ofSeconds(15)).build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("\"status\":\"UP\"");
       }
     }
   }
