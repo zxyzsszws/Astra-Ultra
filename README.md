@@ -19,6 +19,8 @@ docker compose exec -T backend curl -fsS http://127.0.0.1:8080/actuator/health
 
 - 默认只绑定回环地址。不要提交或输出 `.env`、完整 Compose 展开配置或访问令牌。系统同名变量优先，首次建库后更换密码需要同步更新库内账号。不要用重建卷处理密码不匹配。
 - Flyway 管理空库，生产配置不自动导入演示数据。[样例数据](database/README.md) 仅用于已迁移、为空的隔离库，重复导入会发生主键冲突。不要对运行库执行 `01_schema.sql`。
+- Compose 生产配置要求设置 `ASTRA_JWT_SECRET`。Nginx 同源部署可留空 `ASTRA_CORS_ALLOWED_ORIGINS`。独立部署前端时填写已批准的完整来源，多个来源以逗号分隔。
+- Compose 生产配置要求设置 `ASTRA_JWT_SECRET`。Nginx 同源部署可留空 `ASTRA_CORS_ALLOWED_ORIGINS`。独立部署前端时填写已批准的完整来源，多个来源以逗号分隔。
 - 排障时查看 `docker compose ps -a` 及脱敏后的服务日志，先检查数据库、Redis 和迁移，再检查应用与反向代理。结束用 `docker compose down` 保留 MySQL 数据卷。
 - 只在本机开发后端时可用 `docker compose -f compose.yaml -f compose.dev.yaml up -d --wait mysql redis`。向宿主 JVM 注入 `SPRING_DATASOURCE_URL=jdbc:mysql://127.0.0.1:13306/astra?serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true`、用户名 `astra` 和对应密码，Redis 主机 `127.0.0.1`、端口 `16379` 和密码。按 [后端说明](backend/README.md) 注入两个密钥。JVM 不会自动读取 Compose 的 `.env`。停用时用相同的两个 `-f` 参数执行 `down`。
 
