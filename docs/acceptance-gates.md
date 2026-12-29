@@ -16,7 +16,7 @@
 | 门禁 | 对应阶段 | 目的 | 状态 |
 |---|---|---|---|
 | **G0 文档与契约冻结** | 计划阶段（步骤 1～7） | 需求/领域/UI/DB/API/技术/约束/门禁全部完成并评审 | 团队评审项已勾选，签署记录链接待归档 |
-| **G1 工程基线（M0）** | 骨架可构建、迁移可跑、CI 骨架 | 工程、配置、迁移、测试与 CI 基础可复现 | 进行中，部分本地验证通过，未放行（§9） |
+| **G1 工程基线（M0）** | 骨架可构建、迁移可跑、CI 骨架 | 工程、配置、迁移、测试与 CI 基础可复现 | 公共基线 CI 通过，待前端 M0 交付，未放行（§9） |
 | **G2 核心能力（M1）** | 登录/账号/通讯录/会话消息/聊天 SSE/基础审计 | core 功能与权限/幂等/实时基础验收 | 待做 |
 | **G3 工作台（M2）** | 工作台列表/详情/答复/个人待办 | 协同领域规则与可见性验收 | 待做 |
 | **G4 Agent（M3）** | Agent 弹窗后端 Harness/SSE/5 Tool/审批 + 技能模型配置 | 单 Agent 流程、执行过程、写入审批验收 | 待做 |
@@ -48,8 +48,8 @@
   - [x] `database/02_seed_sample.sql` 可在迁移后导入成功（重复导入按预期处理/明确失败行为），实际 MySQL 8 验证记录；
   - [x] `astra-common` 统一响应/错误码/`CurrentUser`/全局异常处理落地；`astra-app` SecurityFilterChain 空基线启动成功（`/actuator/health` 200）；
   - [x] ArchUnit 基础测试加入 `mvn verify`；
-  - [ ] Docker Compose（mysql/redis/backend/frontend）可按技术方案启动或至少 compose 配置与 Dockerfile 就绪；Nginx SSE 配置验证；
-  - [ ] 测试骨架：后端至少 1 个单测 + 1 个集成测试（Testcontainers）通过；按 §5 启用容器的 Maven 验证通过。
+  - [x] Docker Compose（mysql/redis/backend/frontend）可按技术方案启动或至少 compose 配置与 Dockerfile 就绪；Nginx SSE 配置验证；
+  - [x] 测试骨架：后端至少 1 个单测 + 1 个集成测试（Testcontainers）通过；按 §5 启用容器的 Maven 验证通过。
 - **前端**
   - [x] ESLint + Prettier（如需）配置完成，`npm run lint` 可用；
   - [x] `npm run typecheck`、`npm run test:unit`、`npm run build` 均通过；
@@ -57,7 +57,7 @@
   - [x] Playwright 骨架与测试脚本加入，能打开前端并输出结果（E2E 用例可随后续里程碑扩充）。
 - **契约/流程**
   - [x] OpenAPI 契约校验脚本接入（YAML 解析 + `$ref` + 关键 schema 检查）；前端 API 类型/mock 生成方式确定；
-  - [ ] PR 模板、CI 流水线草案、分支保护规则建立；
+  - [x] PR 模板、CI 流水线草案、分支保护规则建立；
   - [x] 模块 README 与本文件 §5 记录构建/测试/lint/E2E 命令。
 
 **证据**：CI 运行链接/本地命令输出、迁移日志、compose 状态、PR 模板、`mvn verify` 与 `npm run build/lint/test` 结果。
@@ -270,7 +270,16 @@
 
 ## 9. 基线核验记录
 
-### 2026-12-29 工程补齐，G1 未放行
+### 2026-12-29 远端验证，G1 待前端 M0 交付
+
+[PR #11](https://github.com/zxyzsszws/Astra-Ultra/pull/11) 的 `1a0f3e7` 已通过 [PR 工作流](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/52437757965)和[分支工作流](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/52437631762)。后续提交须重新通过全部检查。
+
+- [后端](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/52437757965/job/162212929974)在 Docker 最低 API 1.40 的环境中实际执行 Testcontainers，6 项测试全部通过，0 跳过。Flyway 应用 V1 和 V2，重复执行未新增迁移。
+- [前端](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/52437757965/job/162212929948)契约、ESLint、Vitest、类型检查、构建通过。[Compose](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/52437631762/job/162212506377) 四个服务全部 healthy，Nginx 配置有效，Playwright 部署冒烟 3 项通过。
+- 已读取并确认 `main` 保护。必须走 PR，批准数为 0，三项 CI 必需，分支须最新且讨论已解决。管理员受约束，禁止强推和删除。
+- 前端完整 token、布局及路由仍在 [PR #10](https://github.com/zxyzsszws/Astra-Ultra/pull/10)，交付后按本节和 §2 复验再放行。
+
+### 2026-12-29 本地历史记录（远端验证前）
 
 保留 G0 团队评审勾选，待归档签署记录。详见 [G1 报告与 PR #6 评审](g1-review.md) 和 [ITER 1 草稿](iter-1-drafts.md)。
 

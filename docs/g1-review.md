@@ -2,9 +2,9 @@
 
 2026-12-29，验收分支 `chore/acceptance-g1`，公共基线 [b2a6d77](https://github.com/zxyzsszws/Astra-Ultra/commit/b2a6d776b0ab260b6878424b258e4ff9d22bca2f)。本次 GitHub MCP 核查只读。
 
-**本地预验收结论为暂不放行。** 以下为发起 PR 前的检查记录，远端结果以 GitHub Actions 和分支保护实际状态为准。缺少真实 Docker 上的 Testcontainers、Compose 启动与新 CI 结果，前端 M0 尚未进入 main，main 保护未建立。保留负责人已有 G0 评审勾选，需归档记录链接。没有申请跳过测试或门禁豁免。
+**公共基线 CI 已通过，G1 待前端 M0 交付。** [PR #11](https://github.com/zxyzsszws/Astra-Ultra/pull/11) 的 `1a0f3e7` 已通过 backend、frontend、compose。main 保护已启用，PR 无需人工批准。详见[验收门禁 §9](acceptance-gates.md)。下表保留首次本地测试和原 main 的历史结果，后续提交仍要核对各自的 CI。
 
-## 本次修改与测试证据
+## 远端验证前的本地测试证据
 
 完整执行步骤见 [README](../README.md)。本地 Windows 使用 Maven 3.9.4、JDK 21.0.8 编译到 Java 17、Node 24.12、Edge。部分 npm 包对 Node 版本有警告，复验使用 24.15+。CI 目标为 JDK 17、Node 24 和 Linux 容器。
 
@@ -46,9 +46,9 @@
 
 以上 S0/S1 阻断 #6，不能据此认定 main 已存在同一缺陷。G1 不要求提前交付完整 Agent 业务。
 
-## 待确认的 GitHub 操作
+## GitHub 交付与后续事项
 
-1. 归档 G0 签署证据。确认后才推送 `chore/acceptance-g1` 并开公共 PR，关联 #5 与 [#9](https://github.com/zxyzsszws/Astra-Ultra/issues/9)。#9 的浏览器依赖、锁文件、失败截图和两种尺寸的基础检查已覆盖，业务用例交前端继续。另行裁决 [#7](https://github.com/zxyzsszws/Astra-Ultra/issues/7) 停用账号错误标识和 [#8](https://github.com/zxyzsszws/Astra-Ultra/issues/8) 管理员 403 响应，暂不改变契约。
+1. 归档 G0 签署证据。已推送 `chore/acceptance-g1` 并开公共 PR，关联 #5 与 [#9](https://github.com/zxyzsszws/Astra-Ultra/issues/9)。#9 的浏览器依赖、锁文件、失败截图和两种尺寸的基础检查已覆盖，业务用例交前端继续。另行裁决 [#7](https://github.com/zxyzsszws/Astra-Ultra/issues/7) 停用账号错误标识和 [#8](https://github.com/zxyzsszws/Astra-Ultra/issues/8) 管理员 403 响应，暂不改变契约。
 2. 在 `main` 上要求 PR、最新分支、已解决讨论和三个必需检查（`backend`、`frontend`、`compose`）。普通与公共 PR 的必需批准数均为 0。保护规则对管理员生效，禁止强推或删除。复核容器测试执行数、迁移、四服务健康及部署浏览器结果。
 3. 按 [GitHub 分支保护说明](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) 核对仓库可见性、套餐、管理员或规则管理权限。个人账号要有实际仓库权限。读检查只需相应读取权限，按操作单独授予 Contents 写入用于推分支，Workflows 写入用于修改工作流，Pull requests 写入用于 PR 与评审，Issues 写入用于派单，Actions 写入仅在需重跑时授予。通过 API 修改保护需 Administration 写入。参见 [权限对照](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) 与 [保护接口](https://docs.github.com/en/rest/branches/branch-protection)。不要给日常模块令牌管理员权限。
 4. 经确认再发布 [四份 ITER 1 草稿](iter-1-drafts.md) 和 #6 评审。合并公共 PR 前核对 CI 和阻断项。合并后复验 main，四组按 [同步步骤](parallel-development.md) 合入新基线，逐组核对 SHA 和证据。条件满足后由验收人更新门禁并决定是否进入下一里程碑。
