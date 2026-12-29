@@ -1,3 +1,5 @@
+<!-- 共享账号的所有 PR 评论和回复须以本人模块或角色标识开头，如 [frontend]、[core]、[workbench]、[agent]、[acceptance]、[owner]。完整约定见 docs/github-mcp-workflow.md。 -->
+
 ## 关联
 - FR/BR/UC：
 - Issue/变更请求：

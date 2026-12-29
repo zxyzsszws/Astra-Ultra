@@ -20,6 +20,7 @@
    - 需要修改其他模块/公共模块或新增/变更需求时，**不要先写代码**，通过 GitHub MCP 提交 `[CR]` 变更请求 Issue；由验收/合并负责人评估（驳回或纳入下一轮迭代，紧急情况由用户裁决）；验收接受后按 `[ITER n][<module>]` 迭代任务 Issue（模板 `.github/ISSUE_TEMPLATE/iteration_task.md`）派发；
    - 验收/合并负责人主动检查并评审 PR/Issue/CI、处理合并与冲突、维护 `main` 健康，并按门禁把关；其自身非合并改动走 `chore/acceptance-*` 分支 PR；
    - 当前无模块负责人独立 GitHub 账号映射（统一共享账号 `zxyzsszws`），暂不依赖 `assignees`/`@` 自动通知或唤醒模块 agent：用 Issue 标签（`iteration-task` / `iteration:n` / `module:*`）+ 用户转发/模块 agent 轮询查询领取；**不使用 GitHub Copilot coding agent**。
+   - 共享账号发送 PR 评论、行内评论和回复时，首行加本人模块或角色标识（如 `[core]`、`[acceptance]`）。AI 代发须标明。完整标识见 [GitHub 协作流程](docs/github-mcp-workflow.md)。
 
 > 纯只读分析/答疑不需要等模块确认；一旦要修改仓库内容，就必须遵守本节。
 
