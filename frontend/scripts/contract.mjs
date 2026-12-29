@@ -37,6 +37,9 @@ for (const [path, methods] of Object.entries(paths)) {
     assert.deepEqual(names.sort(), [...path.matchAll(/\{(\w+)}/g)].map(m => m[1]).sort(), path)
   }
 }
+for (const path of ['/api/conversations', '/api/chat/stream']) {
+  assert.equal(paths[path].get.responses['403'].$ref, '#/components/responses/Forbidden')
+}
 assert.ok(paths['/api/workbench/conversations/{conversationId}/questions'].get)
 assert.equal(schemas.ConversationDetail.properties.relatedQuestions, undefined)
 assert.ok(schemas.WorkbenchDetail.required.includes('sources'))
