@@ -22,12 +22,15 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Production TaskCommandService.create; Agent write tools call this after approval. */
 @Service
 public class TaskCommandServiceImpl implements TaskCommandService {
+    private static final AtomicLong TEMP_CODE_SEQUENCE = new AtomicLong();
+
     private final WorkbenchStore store;
     private final WorkbenchReadModel readModel;
     private final MessageQuery messageQuery;
@@ -83,7 +86,7 @@ public class TaskCommandServiceImpl implements TaskCommandService {
 
         LocalDateTime now = WorkbenchSupport.now(clock);
         WbTask row = new WbTask();
-        row.setCode(nextTaskCode());
+        row.setCode(temporaryCode());
         row.setEventId(command.eventId());
         row.setTaskText(command.text());
         row.setOwnerId(command.ownerId());
@@ -93,6 +96,9 @@ public class TaskCommandServiceImpl implements TaskCommandService {
         row.setCreatedAt(now);
         row.setUpdatedAt(now);
         store.insertTask(row);
+        String code = "TASK-N" + row.getId();
+        row.setCode(code);
+        store.updateTaskCode(row.getId(), code);
         List<WbTaskSourceMessage> sourceRows = new ArrayList<>();
         for (int i = 0; i < sources.size(); i++) {
             WbTaskSourceMessage source = new WbTaskSourceMessage();
@@ -121,18 +127,9 @@ public class TaskCommandServiceImpl implements TaskCommandService {
         return new ArrayList<>(distinct);
     }
 
-    private String nextTaskCode() {
-        long max = 0;
-        for (WbTask task : store.listTasks()) {
-            String code = task.getCode();
-            if (code != null && code.startsWith("TASK-")) {
-                try {
-                    max = Math.max(max, Long.parseLong(code.substring(5)));
-                } catch (NumberFormatException ignored) {
-                    // Ignore non-numeric task codes from external seed states.
-                }
-            }
-        }
-        return String.format("TASK-%03d", max + 1);
+    /** Unique placeholder during insert; final code is derived from the auto-increment PK. */
+    private String temporaryCode() {
+        return "TASK-TMP-" + Long.toHexString(System.nanoTime())
+            + Long.toString(TEMP_CODE_SEQUENCE.getAndIncrement(), 36);
     }
 }

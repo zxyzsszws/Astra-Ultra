@@ -115,9 +115,9 @@ class WorkbenchTransactionRollbackTest {
         var task = taskService.create(u008,
             new TaskCommandService.Create(2L, "回滚后重试任务", 8L, "", List.of(803L)));
         assertThat(question.id()).isEqualTo(902L);
-        assertThat(question.code()).isEqualTo("Q-902");
+        assertThat(question.code()).isEqualTo("Q-N902");
         assertThat(task.id()).isEqualTo(3L);
-        assertThat(task.code()).isEqualTo("TASK-003");
+        assertThat(task.code()).isEqualTo("TASK-N3");
         assertThat(audit.entries()).hasSize(2);
     }
 
@@ -154,6 +154,7 @@ class WorkbenchTransactionRollbackTest {
         assertThat(audit.entries()).hasSize(1);
     }
 
+    @SuppressWarnings("deprecation")
     private static <T> T transactional(T target, PlatformTransactionManager txManager, Class<T> type) {
         ProxyFactory factory = new ProxyFactory(target);
         factory.setProxyTargetClass(true);

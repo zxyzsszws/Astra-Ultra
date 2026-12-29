@@ -55,7 +55,7 @@ class QuestionCommandServiceImplTest {
                 new QuestionCommandService.Create(2L, "核对复测回单", "三条专线复测回单是否齐全？",
                     8L, List.of(803L, 814L)));
             assertThat(created.id()).isEqualTo(902L);
-            assertThat(created.code()).isEqualTo("Q-902");
+            assertThat(created.code()).isEqualTo("Q-N902");
             assertThat(created.title()).isEqualTo("核对复测回单");
             assertThat(created.questionText()).isEqualTo("三条专线复测回单是否齐全？");
             assertThat(created.eventId()).isEqualTo(2L);
@@ -85,8 +85,8 @@ class QuestionCommandServiceImplTest {
             assertThat(entry.actionType()).isEqualTo(AuditAction.QUESTION_CREATED);
             assertThat(entry.targetType()).isEqualTo(AuditTarget.QUESTION);
             assertThat(entry.targetId()).isEqualTo(902L);
-            assertThat(entry.targetCode()).isEqualTo("Q-902");
-            assertThat(entry.summary()).isEqualTo("创建问题 Q-902");
+            assertThat(entry.targetCode()).isEqualTo("Q-N902");
+            assertThat(entry.summary()).isEqualTo("创建问题 Q-N902");
             assertThat(entry.result()).isEqualTo(AuditService.Result.SUCCESS);
             assertThat(entry.requestId()).isEqualTo("req_test");
         }

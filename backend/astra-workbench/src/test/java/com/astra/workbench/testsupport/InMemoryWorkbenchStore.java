@@ -199,6 +199,14 @@ public final class InMemoryWorkbenchStore implements WorkbenchStore {
     }
 
     @Override
+    public void updateQuestionCode(long id, String code) {
+        WbQuestionThread row = questions.get(id);
+        if (row != null) {
+            row.setCode(code);
+        }
+    }
+
+    @Override
     public void updateQuestionStatus(long id, String status, LocalDateTime updatedAt) {
         WbQuestionThread row = questions.get(id);
         if (row == null) {
@@ -267,6 +275,14 @@ public final class InMemoryWorkbenchStore implements WorkbenchStore {
         }
         tasks.put(task.getId(), task);
         return task;
+    }
+
+    @Override
+    public void updateTaskCode(long id, String code) {
+        WbTask row = tasks.get(id);
+        if (row != null) {
+            row.setCode(code);
+        }
     }
 
     @Override
@@ -379,6 +395,16 @@ public final class InMemoryWorkbenchStore implements WorkbenchStore {
         row.setSortOrder(sortOrder);
         row.setCreatedAt(LocalDateTime.parse("2026-12-29T10:00:00"));
         taskSources.put(row.getId(), row);
+    }
+
+    public void removeQuestion(long id) {
+        questions.remove(id);
+        questionSources.values().removeIf(row -> row.getQuestionId() == id);
+    }
+
+    public void removeTask(long id) {
+        tasks.remove(id);
+        taskSources.values().removeIf(row -> row.getTaskId() == id);
     }
 
     public State snapshot() {

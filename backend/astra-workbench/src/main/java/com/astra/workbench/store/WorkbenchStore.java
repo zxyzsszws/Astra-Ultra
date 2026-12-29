@@ -27,6 +27,8 @@ public interface WorkbenchStore {
 
     WbQuestionThread insertQuestion(WbQuestionThread question);
 
+    void updateQuestionCode(long id, String code);
+
     void updateQuestionStatus(long id, String status, LocalDateTime updatedAt);
 
     List<WbQuestionSourceMessage> listQuestionSources();
@@ -44,6 +46,8 @@ public interface WorkbenchStore {
     Optional<WbTask> findTask(long id);
 
     WbTask insertTask(WbTask task);
+
+    void updateTaskCode(long id, String code);
 
     List<WbTaskSourceMessage> listTaskSources();
 

@@ -22,12 +22,15 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Production QuestionCommandService.create; Agent write tools call this after approval. */
 @Service
 public class QuestionCommandServiceImpl implements QuestionCommandService {
+    private static final AtomicLong TEMP_CODE_SEQUENCE = new AtomicLong();
+
     private final WorkbenchStore store;
     private final WorkbenchReadModel readModel;
     private final MessageQuery messageQuery;
@@ -89,7 +92,7 @@ public class QuestionCommandServiceImpl implements QuestionCommandService {
             sourceConversationId = anchor == null ? null : anchor.conversationId();
         }
         WbQuestionThread row = new WbQuestionThread();
-        row.setCode(nextQuestionCode());
+        row.setCode(temporaryCode());
         row.setEventId(command.eventId());
         row.setTitle(command.title());
         row.setQuestionText(command.questionText());
@@ -106,6 +109,9 @@ public class QuestionCommandServiceImpl implements QuestionCommandService {
         row.setCreatedAt(now);
         row.setUpdatedAt(now);
         store.insertQuestion(row);
+        String code = "Q-N" + row.getId();
+        row.setCode(code);
+        store.updateQuestionCode(row.getId(), code);
         List<WbQuestionSourceMessage> sourceRows = new ArrayList<>();
         for (int i = 0; i < sources.size(); i++) {
             WbQuestionSourceMessage source = new WbQuestionSourceMessage();
@@ -134,18 +140,9 @@ public class QuestionCommandServiceImpl implements QuestionCommandService {
         return new ArrayList<>(distinct);
     }
 
-    private String nextQuestionCode() {
-        long max = 100;
-        for (WbQuestionThread question : store.listQuestions()) {
-            String code = question.getCode();
-            if (code != null && code.startsWith("Q-")) {
-                try {
-                    max = Math.max(max, Long.parseLong(code.substring(2)));
-                } catch (NumberFormatException ignored) {
-                    // Non-numeric seed codes (ASK-*) do not participate in Q-n generation.
-                }
-            }
-        }
-        return "Q-" + (max + 1);
+    /** Unique placeholder during insert; final code is derived from the auto-increment PK. */
+    private String temporaryCode() {
+        return "Q-TMP-" + Long.toHexString(System.nanoTime())
+            + Long.toString(TEMP_CODE_SEQUENCE.getAndIncrement(), 36);
     }
 }

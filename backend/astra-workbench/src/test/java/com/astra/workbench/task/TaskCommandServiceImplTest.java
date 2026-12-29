@@ -54,7 +54,7 @@ class TaskCommandServiceImplTest {
                 new TaskCommandService.Create(2L, "复核三条专线复测回单", 11L, "12月1日10点前",
                     List.of(803L, 814L)));
             assertThat(created.id()).isEqualTo(3L);
-            assertThat(created.code()).isEqualTo("TASK-003");
+            assertThat(created.code()).isEqualTo("TASK-N3");
             assertThat(created.text()).isEqualTo("复核三条专线复测回单");
             assertThat(created.ownerId()).isEqualTo(11L);
             assertThat(created.status()).isEqualTo("ASSIGNED");
@@ -75,8 +75,8 @@ class TaskCommandServiceImplTest {
             assertThat(entry.actionType()).isEqualTo(AuditAction.TASK_CREATED);
             assertThat(entry.targetType()).isEqualTo(AuditTarget.TASK);
             assertThat(entry.targetId()).isEqualTo(3L);
-            assertThat(entry.targetCode()).isEqualTo("TASK-003");
-            assertThat(entry.summary()).isEqualTo("创建任务 TASK-003");
+            assertThat(entry.targetCode()).isEqualTo("TASK-N3");
+            assertThat(entry.summary()).isEqualTo("创建任务 TASK-N3");
             assertThat(entry.result()).isEqualTo(AuditService.Result.SUCCESS);
             assertThat(entry.requestId()).isEqualTo("req_test");
         }

@@ -86,6 +86,13 @@ public class MyBatisWorkbenchStore implements WorkbenchStore {
     }
 
     @Override
+    public void updateQuestionCode(long id, String code) {
+        questionMapper.update(null, new LambdaUpdateWrapper<WbQuestionThread>()
+            .eq(WbQuestionThread::getId, id)
+            .set(WbQuestionThread::getCode, code));
+    }
+
+    @Override
     public void updateQuestionStatus(long id, String status, LocalDateTime updatedAt) {
         questionMapper.update(null, new LambdaUpdateWrapper<WbQuestionThread>()
             .eq(WbQuestionThread::getId, id)
@@ -139,6 +146,13 @@ public class MyBatisWorkbenchStore implements WorkbenchStore {
     public WbTask insertTask(WbTask task) {
         taskMapper.insert(task);
         return task;
+    }
+
+    @Override
+    public void updateTaskCode(long id, String code) {
+        taskMapper.update(null, new LambdaUpdateWrapper<WbTask>()
+            .eq(WbTask::getId, id)
+            .set(WbTask::getCode, code));
     }
 
     @Override
