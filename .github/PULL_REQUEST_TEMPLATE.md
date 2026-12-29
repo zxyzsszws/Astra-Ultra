@@ -15,9 +15,9 @@
 - [ ] 其他文档更新：
 
 ## 验证证据
-- [ ] 后端 `mvn -B verify`（单测/ArchUnit/集成）
+- [ ] 后端 `mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify`（附 DatabaseSmokeTest 执行结果）
 - [ ] 前端 `lint` / `typecheck` / `test:unit` / `build`
-- [ ] E2E / 契约 / 迁移验证
+- [ ] Compose 四服务健康、Playwright 部署冒烟、契约与迁移验证
 - 实际命令与结果：
 - 截图/录屏（前端）：
 

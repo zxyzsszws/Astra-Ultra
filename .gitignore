@@ -6,3 +6,9 @@ target/
 *.iml
 *.log
 .DS_Store
+
+.env
+.env.*
+!.env.example
+playwright-report/
+test-results/

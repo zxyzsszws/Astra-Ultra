@@ -218,8 +218,8 @@
 | `AgentMessage` | id、sessionId、role(`USER`/`ASSISTANT`)、content、runId（助手消息关联）、createdAt | 保存对话可见文本；用户消息可含 `@this` 的结构化 contextRef（不解析为权限） |
 | `AgentRun` | id、sessionId、userId、skillId（可空，默认技能可由配置决定）、status、inputMessageId、contextRefs、startedAt、endedAt、errorCode、errorMessage、stepCount | 一次用户请求对应一个 Run；状态：`RUNNING / WAITING_APPROVAL / SUCCEEDED / FAILED / CANCELLED / TIMEOUT`；同一会话同一时间最多一个 RUNNING/WAITING_APPROVAL；有最大步数/超时保护 |
 | `AgentTraceEvent` | id、runId、seq、type、payload（脱敏 JSON）、createdAt | 记录可回看的执行过程：`run_started`、`status`、`text_delta`/`text`、`tool_call`、`tool_result`、`approval_required`、`approval_decided`、`error`、`run_finished` 等；不保存模型私有推理原文（只存对外状态摘要） |
-| `ToolCall` | id、runId、toolName、arguments（JSON）、status、readOnly、resultSummary、resultData（脱敏/引用摘要，可空）、errorMessage、createdAt、startedAt、endedAt | 状态：`PROPOSED → PENDING_APPROVAL → APPROVED → EXECUTING → SUCCEEDED/FAILED`；只读 Tool 直接 `EXECUTING`；拒绝/取消 → `CANCELLED`；参数按 Tool schema 校验；执行上下文始终绑定当前登录用户 |
-| `ToolApproval` | id、toolCallId、userId、decision（`APPROVED`/`REJECTED`）、decidedAt、note（可空） | 仅 Run 所属用户可审批；一次 ToolCall 只允许一次有效决策（幂等：重复确认返回已处理结果）；确认后才真正执行写入 Tool；拒绝/超时返回拒绝结果给 Agent；全部写入审批与结果记审计 |
+| `ToolCall`（`agent_tool_call`） | id、runId、toolName、arguments（JSON）、status、readOnly、resultSummary、resultData（脱敏/引用摘要，可空）、errorMessage、createdAt、startedAt、endedAt | 状态：`PROPOSED → PENDING_APPROVAL → APPROVED → EXECUTING → SUCCEEDED/FAILED`；只读 Tool 直接 `EXECUTING`；主动拒绝 → `REJECTED`，待审批时过期或取消 Run → `CANCELLED`；参数按 Tool schema 校验；执行上下文始终绑定当前登录用户 |
+| `ToolApproval`（`agent_tool_approval`） | id、toolCallId、userId、decision（`APPROVED`/`REJECTED`）、decidedAt、note（可空） | 仅 Run 所属用户可审批；一次 ToolCall 只允许一次有效决策（幂等：重复确认返回已处理结果）；确认后才真正执行写入 Tool；拒绝/超时返回拒绝结果给 Agent；全部写入审批与结果记审计 |
 | `AgentContextRef`（值对象） | type(`EVENT`/`QUESTION`/`CONVERSATION`/`MESSAGE`)、id | 前端传 `@this` 对应的类型与 id；服务端按当前用户重新校验可见性并解析；伪造/越权上下文一律拒绝；不能仅信任前端文本 |
 
 #### 3.4.3 Tool 注册表（P0 五个）
@@ -247,8 +247,8 @@
    - 若返回 Tool 调用：校验 Tool 在 Skill 白名单且参数符合 schema；只读 Tool 直接调用领域服务；写入 Tool 创建 `ToolCall(PENDING_APPROVAL)` 与 `ToolApproval`，Run 置 `WAITING_APPROVAL`，发送审批卡片事件后挂起；
    - 审批结果：
      - 用户确认：`ToolApproval=APPROVED` → 执行写入领域服务（服务端再次校验权限/参数）→ 写 `ToolCall` 结果/审计 → 把结果追加给模型继续循环；
-     - 用户拒绝：`ToolApproval=REJECTED` → `ToolCall(CANCELLED)` → 把拒绝结果返回模型继续（或结束）；
-     - 超时/断连：按失败/取消处理，不产生写数据。
+     - 用户拒绝：`ToolApproval=REJECTED` → `ToolCall(REJECTED)` → 把拒绝结果返回模型继续（或结束）；
+     - 待审批时过期或取消 Run：`ToolApproval=REJECTED` → `ToolCall(CANCELLED)`，不执行写入。SSE 断连不改变审批状态。
 5. 运行完成/失败/超时：更新 `AgentRun`、写入最终 `AgentMessage`、发送终止 SSE 事件、落 `AgentTraceEvent`，记录审计摘要。
 
 #### 3.4.5 P1 扩展（本次不建表/不实现）
@@ -287,7 +287,7 @@
 | `ConversationType` | `DIRECT`、`GROUP` | 单聊/群聊 |
 | `MessageKind` | `TEXT` | P0 仅文本 |
 | `AgentRunStatus` | `RUNNING`、`WAITING_APPROVAL`、`SUCCEEDED`、`FAILED`、`CANCELLED`、`TIMEOUT` | 运行态 |
-| `ToolCallStatus` | `PROPOSED`、`PENDING_APPROVAL`、`APPROVED`、`REJECTED`、`EXECUTING`、`SUCCEEDED`、`FAILED`、`CANCELLED` | 只读 Tool 跳过审批；审批失败/取消进入 `REJECTED/CANCELLED` |
+| `ToolCallStatus` | `PROPOSED`、`PENDING_APPROVAL`、`APPROVED`、`REJECTED`、`EXECUTING`、`SUCCEEDED`、`FAILED`、`CANCELLED` | 只读 Tool 跳过审批；主动拒绝为 `REJECTED`，待审批时过期或取消 Run 为 `CANCELLED` |
 | `ToolApprovalDecision` | `APPROVED`、`REJECTED` | 用户本人在弹窗确认/取消 |
 | `ApprovalMode`（Tool 定义） | `READ_ONLY`（自动执行）、`WRITE_REQUIRES_APPROVAL`（挂起确认） | P0 5 个 Tool 的读写属性见 §3.4.3 |
 
@@ -382,11 +382,11 @@
     → 成功：ToolCall=SUCCEEDED，写审计 TASK_CREATED + AGENT_TOOL_APPROVED；记录 trace
     → Run 恢复：将结果回给 LLM 继续生成最终答复（SSE 继续流）
     → 若执行失败：ToolCall=FAILED，事务回滚无半成品；结果回给 LLM/报错
-→ 用户点击「取消」：POST .../reject → ToolApproval=REJECTED, ToolCall=CANCELLED，无数据写入；
+→ 用户主动拒绝：POST .../reject → ToolApproval=REJECTED, ToolCall=REJECTED，不写业务数据
    把拒绝结果回给 LLM（Run 可继续说明未执行）并写审计
 ```
 
-- 审批只能由 Run 所属用户操作；重复确认/取消幂等返回已处理结果；已结束 Run 的审批拒绝。
+- 审批只能由 Run 所属用户操作；同向重试返回原决策且不重复执行。反向请求、过期或取消 Run 后提交返回 `409 APPROVAL_ALREADY_DECIDED`。待审批时过期或取消 Run 记录 `ToolApproval=REJECTED` 与 `ToolCall=CANCELLED`。
 - 写入 Tool 的实际执行必须复用 `workbench` 的领域命令服务，不在 Agent 模块直接写 workbench 表。
 
 ### 5.6 管理员配置与审计
@@ -443,7 +443,7 @@
 |---|---|---|
 | core | `iam_department`、`iam_user`、`chat_conversation`、`chat_conversation_member`、`chat_message`、`chat_message_mention`（可 JSON/关联表）、`chat_message_dedupe`（可并入消息唯一索引/Redis）、`audit_log` | 账号状态/角色、单聊唯一、消息分页索引、审计筛选索引 |
 | workbench | `wb_event`、`wb_event_evidence`、`wb_question_thread`、`wb_question_source_message`、`wb_question_reply`、`wb_task`、`wb_task_source_message`、`wb_personal_todo` | 问题状态、来源消息可见性查询、任务/个人待办约束；样例数据导入字段 |
-| agent | `agent_skill`、`agent_model_config`、`agent_session`、`agent_message`、`agent_run`、`agent_trace_event`、`tool_call`、`tool_approval` | 运行/审批/轨迹查询索引；P1 个人记忆/个人 Skill 字段待后续 |
+| agent | `agent_skill`、`agent_model_config`、`agent_session`、`agent_message`、`agent_run`、`agent_trace_event`、`agent_tool_call`、`agent_tool_approval` | 运行/审批/轨迹查询索引；P1 个人记忆/个人 Skill 字段待后续 |
 | P1（预留，不建表） | `wb_review_*`（报告快照/补充）、`dash_*`（如需物化）、`user_preference`、`user_memory` | 后续迭代 |
 
 **样例数据导入**：`chat-data.js`（用户/会话/成员/消息）与 `A/events.js`（事件/问题/任务/证据关系/样例问题单）在 DB 设计后转为 `tools/sql/seed-*.sql` 作为测试样例；不把原型 localStorage/模拟字段带入表结构。

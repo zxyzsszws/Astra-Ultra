@@ -26,4 +26,4 @@ mvn -B verify
 java -jar astra-app/target/astra-app-0.1.0-SNAPSHOT.jar
 ```
 
-首次启动 Flyway 自动建表。用 GET /actuator/health 检查，样例按 [数据库说明](../database/README.md) 导入。M0 仅放行健康检查和登录路径，JWT 及登录业务在 M1 交付。使用 Docker 时按 CI 运行 `mvn -B "-Dastra.containers=true" verify`，额外验证空库迁移、再次迁移和 seed。
+首次启动 Flyway 自动建表。用 GET /actuator/health 检查，样例按 [数据库说明](../database/README.md) 导入。M0 仅放行健康检查和登录路径，JWT 及登录业务在 M1 交付。使用 Docker 时按 CI 运行 `mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify`，额外验证空库迁移、再次迁移、seed、Redis 和完整 Spring 应用健康状态。普通 `mvn -B verify` 默认不执行容器测试，不能作为 G1 集成通过证据。部署和完整验收见[根目录说明](../README.md)。

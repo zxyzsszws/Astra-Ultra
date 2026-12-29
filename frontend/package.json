@@ -9,10 +9,11 @@
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test:unit": "vitest run",
-    "lint": "eslint src --max-warnings 0",
+    "lint": "eslint src e2e playwright.config.ts --max-warnings 0",
     "api:generate": "node scripts/contract.mjs --write",
     "api:check": "node scripts/contract.mjs",
-    "verify": "npm run api:check && npm run lint && npm run test:unit && npm run build"
+    "verify": "npm run api:check && npm run lint && npm run test:unit && npm run build",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@microsoft/fetch-event-source": "^2.0.1",
@@ -26,6 +27,7 @@
     "vue-router": "^4.5.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/markdown-it": "^14.1.2",
     "@vitejs/plugin-vue": "^5.2.1",
     "@vue/test-utils": "^2.4.6",
