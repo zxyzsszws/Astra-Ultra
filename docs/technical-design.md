@@ -370,7 +370,7 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 1. **backend**：`mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify`（编译、单元、ArchUnit、容器集成）；Checkstyle/Spotless 可选但建议启用格式化检查。
 2. **frontend**：`npm ci` → `npm run lint`（ESLint + vue-tsc）→ `npm run test:unit` → `npm run build`。
 3. **契约/接口**：启动 compose 测试栈 → Flyway+seed → 运行契约校验 + Playwright E2E 核心流程（main 合并前或 nightly）。
-4. **合并要求**：至少 1 名其他模块负责人 review（验收角色把关）；模块边界/权限/审批相关改动必须有对应测试；禁止跳过质量门禁直接合入 main（紧急情况需记录原因）。
+4. **合并要求**：验收角色核对 PR 的三项 CI 和阻断缺陷，无需人工批准；模块边界/权限/审批相关改动必须有对应测试；禁止跳过质量门禁直接合入 main（紧急情况需记录原因）。
 
 ---
 

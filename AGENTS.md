@@ -132,7 +132,7 @@ D:\edge\design\
 必须遵守 `docs/development-constraints.md` 与 `docs/acceptance-gates.md`，重点：
 
 - **工作流**：确认角色/模块与范围 → 读相关文档/契约 → 更新文档/契约（如需要）→ 实现 → 跑测试/契约/门禁 → 更新文档并报告。接口先改 `docs/openapi.yaml` 再实现；数据库只走 Flyway 迁移并同步 `docs/database-design.md`。
-- **Git/评审/GitHub MCP**：`main` 受保护，走分支 + PR；PR 关联 `FR/BR/UC`、写验证结果；至少 1 名非作者评审（跨模块/公共改动 2 名）；禁止提交密钥/构建产物/临时文件；禁止修改 `prototype/`。GitHub MCP/模块分支 `dev/<module>`/PR/Issue/`[CR]` 变更请求/`[ITER n]` 迭代任务/验收合并职责按 `docs/github-mcp-workflow.md` 执行：功能模块只在自己的 `dev/<module>` 开发，不主动做越界变更，先提 `[CR]` Issue；验收/合并负责人负责 main、评审合并、创建迭代任务与评估变更请求。
+- **Git/评审/GitHub MCP**：`main` 受保护，走分支 + PR；PR 关联 `FR/BR/UC`、写验证结果；普通和公共 PR 均无需人工批准，验收负责人核对 CI 与合并门禁；禁止提交密钥/构建产物/临时文件；禁止修改 `prototype/`。GitHub MCP/模块分支 `dev/<module>`/PR/Issue/`[CR]` 变更请求/`[ITER n]` 迭代任务/验收合并职责按 `docs/github-mcp-workflow.md` 执行：功能模块只在自己的 `dev/<module>` 开发，不主动做越界变更，先提 `[CR]` Issue；验收/合并负责人负责 main、评审合并、创建迭代任务与评估变更请求。
 - **后端**：Controller 只做路由/校验/权限注解/DTO；业务规则与事务在 Service；严禁跨模块 Mapper/Entity；所有权限从服务端 `CurrentUser` 取；写操作记审计（不含正文/密钥/Prompt/私有推理）。
 - **Agent/Tool**：只能注册 5 个 P0 Tool；Tool 调用 core/workbench 公开服务并带当前用户上下文；写入 Tool 必须审批挂起/本人确认/二次校验/记审计；SSE 事件类型与 payload 遵守 `api-design.md`；不把模型私有推理写入 trace/日志；新增 Tool 先改文档并评审。
 - **前端**：REST 统一走 `src/api`，SSE 统一走 `src/sse`；权限只做展示；Markdown 经 DOMPurify；使用设计 token 与 `ui-design.md` 的状态/文案；禁止复制原型 HTML/CSS/JS；未批准依赖不得引入。

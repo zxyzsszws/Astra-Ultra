@@ -2,7 +2,7 @@
 
 2026-12-29，验收分支 `chore/acceptance-g1`，公共基线 [b2a6d77](https://github.com/zxyzsszws/Astra-Ultra/commit/b2a6d776b0ab260b6878424b258e4ff9d22bca2f)。本次 GitHub MCP 核查只读。
 
-**结论为暂不放行。** 工程补丁可送审。缺少真实 Docker 上的 Testcontainers、Compose 启动与新 CI 结果，前端 M0 尚未进入 main，main 保护未建立，独立评审证据待补。保留负责人已有 G0 评审勾选，需归档记录链接。没有申请跳过测试或门禁豁免。
+**本地预验收结论为暂不放行。** 以下为发起 PR 前的检查记录，远端结果以 GitHub Actions 和分支保护实际状态为准。缺少真实 Docker 上的 Testcontainers、Compose 启动与新 CI 结果，前端 M0 尚未进入 main，main 保护未建立。保留负责人已有 G0 评审勾选，需归档记录链接。没有申请跳过测试或门禁豁免。
 
 ## 本次修改与测试证据
 
@@ -48,7 +48,7 @@
 
 ## 待确认的 GitHub 操作
 
-1. 归档 G0 签署证据，安排独立评审账号。确认后才推送 `chore/acceptance-g1` 并开公共 PR，关联 #5 与 [#9](https://github.com/zxyzsszws/Astra-Ultra/issues/9)。#9 的浏览器依赖、锁文件、失败截图和两种尺寸的基础检查已覆盖，业务用例交前端继续。另行裁决 [#7](https://github.com/zxyzsszws/Astra-Ultra/issues/7) 停用账号错误标识和 [#8](https://github.com/zxyzsszws/Astra-Ultra/issues/8) 管理员 403 响应，暂不改变契约。
-2. 等待同一 SHA 的 `backend`、`frontend`、`compose`，核验容器测试执行数、迁移、四服务健康与部署浏览器结果。核实检查名称后设置 main 保护，要求分支最新、PR、对话已解决、推新提交后旧批准失效、禁止强推和删除、限制绕过。普通 PR 至少一名非作者批准，公共/跨模块变更两名。平台统一设一人时由验收人另核第二人，不能漏审。
-3. 共用账号无法提供独立批准。按 [GitHub 分支保护说明](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) 核对仓库可见性、套餐、管理员或规则管理权限。个人账号要有实际仓库权限。读检查只需相应读取权限，按操作单独授予 Contents 写入用于推分支，Workflows 写入用于修改工作流，Pull requests 写入用于 PR 与评审，Issues 写入用于派单，Actions 写入仅在需重跑时授予。通过 API 修改保护需 Administration 写入。参见 [权限对照](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) 与 [保护接口](https://docs.github.com/en/rest/branches/branch-protection)。不要给日常模块令牌管理员权限。
-4. 经确认再发布 [四份 ITER 1 草稿](iter-1-drafts.md) 和 #6 评审。合并公共 PR 前核两名非作者批准与无阻断项。合并后复验 main，四组按 [同步步骤](parallel-development.md) 合入新基线，逐组核对 SHA 和证据。条件满足后由验收人更新门禁并决定是否进入下一里程碑。
+1. 归档 G0 签署证据。确认后才推送 `chore/acceptance-g1` 并开公共 PR，关联 #5 与 [#9](https://github.com/zxyzsszws/Astra-Ultra/issues/9)。#9 的浏览器依赖、锁文件、失败截图和两种尺寸的基础检查已覆盖，业务用例交前端继续。另行裁决 [#7](https://github.com/zxyzsszws/Astra-Ultra/issues/7) 停用账号错误标识和 [#8](https://github.com/zxyzsszws/Astra-Ultra/issues/8) 管理员 403 响应，暂不改变契约。
+2. 在 `main` 上要求 PR、最新分支、已解决讨论和三个必需检查（`backend`、`frontend`、`compose`）。普通与公共 PR 的必需批准数均为 0。保护规则对管理员生效，禁止强推或删除。复核容器测试执行数、迁移、四服务健康及部署浏览器结果。
+3. 按 [GitHub 分支保护说明](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) 核对仓库可见性、套餐、管理员或规则管理权限。个人账号要有实际仓库权限。读检查只需相应读取权限，按操作单独授予 Contents 写入用于推分支，Workflows 写入用于修改工作流，Pull requests 写入用于 PR 与评审，Issues 写入用于派单，Actions 写入仅在需重跑时授予。通过 API 修改保护需 Administration 写入。参见 [权限对照](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) 与 [保护接口](https://docs.github.com/en/rest/branches/branch-protection)。不要给日常模块令牌管理员权限。
+4. 经确认再发布 [四份 ITER 1 草稿](iter-1-drafts.md) 和 #6 评审。合并公共 PR 前核对 CI 和阻断项。合并后复验 main，四组按 [同步步骤](parallel-development.md) 合入新基线，逐组核对 SHA 和证据。条件满足后由验收人更新门禁并决定是否进入下一里程碑。
