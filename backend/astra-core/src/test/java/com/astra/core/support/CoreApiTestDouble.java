@@ -133,8 +133,11 @@ public final class CoreApiTestDouble
   @Override
   public CurrentUser requireActive(long userId) {
     Account account = accounts.get(userId);
-    if (account == null || account.user().status() != CurrentUser.AccountStatus.ACTIVE) {
+    if (account == null) {
       throw new BusinessException(ErrorCode.UNAUTHORIZED, "当前账号不可用");
+    }
+    if (account.user().status() != CurrentUser.AccountStatus.ACTIVE) {
+      throw new BusinessException(ErrorCode.AUTH_ACCOUNT_DISABLED, "账号已停用，请联系系统管理员");
     }
     return account.user();
   }

@@ -29,10 +29,10 @@ class CoreApiM0Test {
         .isEqualTo(CoreApiFixtures.U008);
     assertBusinessError(
         () -> core.requireActive(CoreApiFixtures.U019_DISABLED.userId()),
-        ErrorCode.UNAUTHORIZED);
+        ErrorCode.AUTH_ACCOUNT_DISABLED);
 
     core.setCurrentUser(CoreApiFixtures.U019_DISABLED);
-    assertBusinessError(core::requireCurrent, ErrorCode.UNAUTHORIZED);
+    assertBusinessError(core::requireCurrent, ErrorCode.AUTH_ACCOUNT_DISABLED);
   }
 
   @Test
@@ -58,7 +58,7 @@ class CoreApiM0Test {
     assertBusinessError(
         () -> core.requireReadable(CoreApiFixtures.U019_DISABLED,
             CoreApiFixtures.CONVERSATION_4),
-        ErrorCode.UNAUTHORIZED);
+        ErrorCode.AUTH_ACCOUNT_DISABLED);
     assertThat(core.visibleConversationIds(CoreApiFixtures.SA01_ADMIN)).isEmpty();
   }
 
@@ -230,7 +230,7 @@ class CoreApiM0Test {
     assertBusinessError(
         () -> core.send(CoreApiFixtures.SA01_ADMIN, valid), ErrorCode.FORBIDDEN);
     assertBusinessError(
-        () -> core.send(CoreApiFixtures.U019_DISABLED, valid), ErrorCode.UNAUTHORIZED);
+        () -> core.send(CoreApiFixtures.U019_DISABLED, valid), ErrorCode.AUTH_ACCOUNT_DISABLED);
 
     MessageCommand.Send crossConversationReply = new MessageCommand.Send(
         CoreApiFixtures.CONVERSATION_4, "跨会话引用",

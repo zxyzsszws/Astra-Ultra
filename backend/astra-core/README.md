@@ -1,99 +1,60 @@
 # astra-core
 
-群聊与基础服务模块（`backend/astra-core`）。当前处于 M0：交付六个公开接口的测试夹具、契约样例和交验收负责人的安全链装配提案；尚未交付真实 Service、Mapper、Controller、JWT Filter 或数据库实现。
+群聊与基础服务模块（`backend/astra-core`）。当前交付 [ITER 1][core]（#15）生产服务：
+六个 `core.api` 接口的可注入实现、消息发送幂等（BR-13）、登录/通讯录/会话/消息/上下文/SSE 的 HTTP 接口。
 
-## M0 测试夹具
+## 生产 Bean（供 Agent / Workbench / App 注入）
 
-- `src/test/java/com/astra/core/support/CoreApiTestDouble.java`：六个 `core.api` 接口的内存替身，覆盖活跃成员可见性、目录/负责人校验、显式客户端幂等键、60 秒内容窗口、24 小时客户端键、审计。
-- `src/test/java/com/astra/core/support/CoreApiFixtures.java`：与 `database/02_seed_sample.sql` 同 ID/关系的正反例。
-- `src/test/java/com/astra/core/CoreApiM0Test.java`：夹具可表达查询裁剪、发送成功、重放、409 冲突和权限拒绝。
+| 接口 | 实现 | 说明 |
+|---|---|---|
+| `CurrentUserProvider` | `identity.service.CurrentUserServiceImpl` | `requireActive(userId)` 每次从 `iam_user` 读取当前状态与角色（停用抛 `AUTH_ACCOUNT_DISABLED`，#7 契约）；`requireCurrent()` 从 SecurityContext 取请求身份后重读库。异步任务（如 Agent Run 所有人）直接传 userId，不依赖请求线程。 |
+| `AuditService` | `audit.service.AuditServiceImpl` | 只追加 `audit_log`；加入调用者事务（发送与审计同事务回滚）。 |
+| `UserDirectoryQuery` | `identity.service.DirectoryService` | 批量用户资料（管理员不进业务目录）；`requireActiveBusinessUser` 校验活跃业务用户。 |
+| `ConversationQuery` | `chat.service.ConversationQueryImpl` | 成员资格校验：非成员/不存在 404，管理员 403（#8 契约），停用 401 专用码。 |
+| `MessageQuery` | `chat.service.MessageQueryImpl` | `findVisible` 按成员裁剪；`visibleMessages` 取最近 limit 条升序返回（[from,to) 窗口）。 |
+| `MessageCommand` | `chat.service.MessageCommandImpl` | BR-13 幂等发送（见下）；事务提交后才推送 SSE。 |
+| 其他 | `JwtTokenService`（HS256 签发/校验）、`AuthService`（登录）、`ChatQueryService`（列表/详情/游标分页/上下文/单聊）、`ChatStreamService`（SSE）、`ChatEventBus`（进程内事件） | |
 
-| 项 | 值 |
-|---|---|
-| 正例用户 | `U008`（id 8，活跃 OPS，会话 4 成员） |
-| 正例会话 | 会话 4 `C004`（传输维护协同群） |
-| 正例消息 | 消息 803 `MA000803`，发送人 U011，引用 660 |
-| 隐藏正例 | 会话 6、消息 819、消息 189；U008 不是会话 6 成员 |
-| 非成员 | `U020`（id 20，活跃 MANAGER；不在会话 4） |
-| 停用用户 | `U019`（id 19） |
-| 管理员 | `SA01`（id 21） |
+## HTTP 接口
 
-测试校验了：
+`POST /api/auth/login`（BCrypt；密码正确且停用 → 401 `AUTH_ACCOUNT_DISABLED`；账号不存在/密码错误 → 401 `UNAUTHORIZED` 统一文案）、`GET /api/auth/me`、`POST /api/auth/logout`；
+`/api/directory/*`（部门/人员搜索/资料卡含共同群聊/群聊列表）；
+`GET /api/conversations`（filter=all/group/dm/at + q 搜索 + 分页）、`POST /api/conversations/direct`（获取或创建单聊，`direct_key` 唯一）、`GET /api/conversations/{id}`、`GET|POST /api/conversations/{id}/messages`（游标分页；发送支持 `X-Idempotency-Key`）、`GET /api/messages/{id}`（前后上下文）、`GET /api/chat/stream`（SSE）。
 
-- `U008` 可读写会话 4，只能看到消息 803，不能看到会话 6 的 819/189；
-- `U020` 不能访问会话 4，但能读会话 6 的 819；
-- `U019` 被拒绝，`SA01` 不能访问业务会话或业务目录；
-- 消息发送成功、同键重放返回原消息、同键改正文/改 intent 返回 409；
-- 无键 60 秒内相同正文与引用去重，超过窗口后新发；
-- 显式客户端键超过 60 秒仍可重放，超过 24 小时后不再命中；
-- 跨会话引用、非法 @、非成员发送、停用/管理员发送均被拒绝。
+## BR-13 幂等（技术方案 §3.4）
 
-## 运行
+- 会话行 `FOR UPDATE` 串行发送 → 校验（成员/活跃/引用同会话/@ 活跃成员/长度）。
+- 客户端键：`(sender, conversation, client_key_hash)` 查重，保留 24h；完整指纹相符返回原消息 `deduplicated=true`，不符 409。
+- 内容窗口：60 秒桶内同正文+同引用去重（`created_at` 实际时间差校验）；intent 指纹为 `[conversationId, replyTo|0, content, 升序去重 mentions, intent]` JSON 的 SHA-256。
+- 新消息/提及/去重记录/会话 `last_message_at`/`MESSAGE_SENT` 审计同一事务；`TransactionSynchronization.afterCommit` 后才发布 `message.created`/`conversation.updated`。
+- 普通 chat 发送 intent 固定 `chat`、不接收 questionId（#15/FR-MSG-10）；workbench 答复用 `wb:<qid>:<evidence>` intent 在其自身事务内调用。
+
+## 运行与验证
 
 ```powershell
 cd backend
-mvn -B -pl astra-core -am test
-mvn -B verify
+mvn -B -pl astra-core -am test                                  # 非容器：M0 夹具测试
+mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify    # 含真实 MySQL8/Redis7 容器测试
 ```
 
-需要 Docker 时追加：
+测试布局（`src/test`）：
 
-```powershell
-mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify
-```
+- `CoreApiM0Test` + `support/CoreApiTestDouble`：M0 内存替身（保留；与 #7 契约对齐，停用返回专用错误码）。
+- `support/CoreMysqlTestBase`：MySQL8 + Redis7 容器、Flyway 正式迁移建表、样例口径夹具（U008/会话 4/消息 803/U020 非成员/U019 停用/SA01 管理员）。
+- `CoreServicesMysqlTest`：六个接口的服务级验证（停用信号、审计落库、成员裁剪、管理员隔离、同键重放/409/窗口去重、非法引用与 @）。
+- `AuthChatHttpMysqlTest`：MockMvc + 测试 JWT 过滤器（`support/CoreTestSecurityConfiguration`，镜像 app 安全链与 #14 提案）：登录成功/凭据错误/停用/过期 token、错误信封 requestId、管理员 403（含 SSE 不建流）、非成员 404、HTTP 重放与 409、SSE 建流与提交后 `message.created` 推送。
 
-本地 Docker Engine 29 的最低 Docker API 为 1.40，而 Testcontainers 1.19.8 默认仍发 1.32；需要显式使用 `-Dapi.version=1.43`（或等价的受支持 API 版本）。这是测试启动参数，不改变模块依赖。
+## 真实应用启动验证（2026-12-29）
 
-这些测试是内存替身，不是真实数据库、事务、Redis、SSE 或跨模块联调。
+Docker MySQL8（含 `02_seed_sample.sql`，21 账号/10000 消息）+ Redis7 下运行 `astra-app`：
 
-## M0 交验收负责人：JWT 过滤器与 app 装配需求
+- `/actuator/health` → `{"status":"UP"}`（Flyway V1/V2 自动迁移）。
+- `POST /api/auth/login`（U008/Astra@2026）→ 200：JWT、过期时间、完整资料（含共同群聊 C001/C003/C004 与成员数、主管王磊）。
+- 错误密码 → 401 `UNAUTHORIZED`「账号或密码错误」；U019（停用，凭据正确）→ 401 `AUTH_ACCOUNT_DISABLED`「账号已停用…」；信封含 `requestId`。
 
-以下为 **提案**。`astra-app` / `astra-common` 由验收分支集中修改，本分支不直接改共享文件。
+## 已知边界与待协调
 
-### 1. JWT 生成与校验
-
-- 使用 HS256，密钥来自 `ASTRA_JWT_SECRET`，长度至少 256 bit；有效期取 `ASTRA_JWT_EXPIRE_MINUTES`（默认 480 分钟）。
-- 必要声明：`sub=userId`、`jti`、`iat`、`exp`。角色/状态不写入也不信任 token 中的旧值。
-- 过期 token 返回 401 `TOKEN_EXPIRED`；缺失、篡改或格式错误的 token 返回 401 `UNAUTHORIZED`。
-- 登录接口只返回 token 与公开用户信息；密码校验使用 BCrypt（cost >= 10）；失败审计 `AUTH_LOGIN_FAILED`，错误文案不泄露账号是否存在。
-
-### 2. `JwtAuthenticationFilter`
-
-- 注册在 `SecurityFilterChain` 中、`UsernamePasswordAuthenticationFilter` 之前；避免同时被 Spring Boot 自动注册而执行两次。
-- 只从 `Authorization: Bearer <token>` 读取 token，不读取 URL 参数；SSE `/api/chat/stream` 也复用该 header。
-- 解析出 `sub` 后调用 `CurrentUserProvider.requireActive(userId)` 重新加载账号，校验 `ACTIVE` 与当前角色；停用账号持旧 token 必须被拒绝。
-- 构造 principal 为 `CurrentUser`、authorities 为 `ROLE_<role>` 的认证对象放入 `SecurityContext`。
-- 认证失败由过滤器/入口点输出与 `ApiError` 一致的 JSON，带 `requestId`；日志不得输出 token 或 Authorization 原文。
-- 不注册默认放行 Bean、假用户或失败时回退测试身份。
-
-### 3. `CurrentUserProvider` 实现约定
-
-- `requireCurrent()`：从当前 `SecurityContext` 的已认证 principal 取 `CurrentUser`，无认证时 401；它不用于异步线程。
-- `requireActive(long userId)`：按 userId 重新加载账号并校验 `ACTIVE`，供 JWT 过滤器、持久化 Agent Run 所有人、异步任务使用；不依赖当前请求线程。
-- 每次请求按数据库当前角色/状态判断，不缓存过期的角色或停用状态。
-
-### 4. SecurityFilterChain 现状与缺口
-
-现有 `astra-app/.../SecurityConfig.java` 已具备：
-
-- 无状态 Session、关闭 CSRF、关闭默认登录页；
-- `/api/auth/login` 与 `/actuator/health` 放行；
-- `/api/admin/**` 仅 ADMIN；
-- `/api/auth/**` 认证、其余 `/api/**` 仅业务角色；
-- JSON 入口点和拒绝处理器复用 `requestId`。
-
-仍需补齐：
-
-1. 注册 `JwtAuthenticationFilter`；
-2. 把 `CurrentUserProvider` 的真实实现接入过滤器；
-3. 增加 `CorsConfigurationSource` 并读取 `astra.security.cors-allowed-origins`，允许 `Authorization`、`Content-Type`、`X-Idempotency-Key`，暴露 `X-Request-Id`；
-4. 生产配置下校验 JWT secret 不是开发占位值；生产不启用测试身份；
-5. 登录/退出/当前用户 Controller 与 `AuthService`（M1 实现）；
-6. 补安全链测试：无 token、过期 token、篡改 token、停用账号旧 token、管理员/业务路径隔离、SSE header 鉴权、401/403 JSON 带 requestId；
-7. 登录限流（Redis）按 M1 任务实现，不在 M0 伪造。
-
-### 5. 后续接入顺序
-
-- `M1` 先实现 `CurrentUserProvider`、`UserDirectoryQuery`、`ConversationQuery`、`MessageQuery`、`MessageCommand`、`AuditService` 的真实版本。
-- 工作台/Agent 只通过 `core.api` 调用，不读 `iam_*/chat_*` 表；本 M0 的内存替身不能作为生产 Bean 注入。
-- 工作台和 Agent 联调时先使用样例：`U008`、会话 4、消息 803；非成员用 `U020`，停用用 `U019`，管理员用 `SA01`。
+- **#14（JWT 过滤器接线）**：app 的 `SecurityConfig` 尚未注册 JWT 过滤器；登录/健康检查可用，其余 `/api/**` 需 #14 在 astra-app 接入 `JwtTokenService` + `CurrentUserProvider`（测试内已有等价实现可参考 `CoreTestSecurityConfiguration`）。
+- **#7/#8 契约**：`AUTH_ACCOUNT_DISABLED` 错误码与 403 声明来自 PR #20（`chore/acceptance-auth-chat-contract`），已并入本分支，待其先合入 main。
+- 登录限流（Redis）、审计管理查询、管理员账号管理属后续迭代；SSE 多实例扩展（Redis Pub/Sub）为 P1 预留。
+- M0 内存替身仅用于测试，不得注册到生产上下文。
