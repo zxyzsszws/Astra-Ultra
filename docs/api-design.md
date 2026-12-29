@@ -31,7 +31,7 @@
 | HTTP | code | 场景 |
 |---|---|---|
 | 400 | `BAD_REQUEST` / `VALIDATION_ERROR` | 参数缺失/格式/长度错误 |
-| 401 | `UNAUTHORIZED` / `TOKEN_EXPIRED` | 未登录/令牌无效/过期 |
+| 401 | `UNAUTHORIZED` / `TOKEN_EXPIRED` / `AUTH_ACCOUNT_DISABLED` | 未登录、凭据或令牌无效、令牌过期、已核实身份的停用账号 |
 | 403 | `FORBIDDEN` | 角色不足、非会话成员、证据/事件不可见、管理员越界等 |
 | 404 | `NOT_FOUND` | 资源不存在或对当前用户不可见（避免泄露存在性） |
 | 409 | `CONFLICT` / `APPROVAL_ALREADY_DECIDED` / `AGENT_RUN_ACTIVE` | 业务冲突；审批已处理/过期；同会话已有活跃 Run |
@@ -67,6 +67,8 @@
 | `GET /api/auth/me` | 当前登录用户信息 | FR-AUTH-04、AUTH-02 |
 | `POST /api/auth/logout` | 退出（前端清 token；服务端记审计） | FR-AUTH-02 |
 
+登录时仅在密码正确后允许返回 `AUTH_ACCOUNT_DISABLED`。密码错误和账号不存在统一返回 `UNAUTHORIZED`。会话恢复时，仅对令牌有效且当前账号已停用的请求返回 `AUTH_ACCOUNT_DISABLED`，前端清除原会话并显示停用状态。过期令牌沿用 `TOKEN_EXPIRED`。
+
 ### 2.2 Directory（4）
 
 | 方法与路径 | 说明 | 需求 |
@@ -87,6 +89,8 @@
 | `POST /api/conversations/{conversationId}/messages` | 发送普通聊天消息（正文、引用、@；不含 questionId、不改问题状态；幂等） | FR-MSG-04/05/11 |
 | `GET /api/messages/{messageId}` | 可见消息及前后上下文（来源消息查看/定位） | FR-MSG-07、FR-WB-08 |
 | `GET /api/chat/stream` | 聊天 SSE 通知（`message.created` 等） | 实时通道（技术方案 §5） |
+
+会话列表和聊天 SSE 对未认证请求返回 401，对已认证的系统管理员返回 403 `FORBIDDEN`。SSE 拒绝响应在建流前返回 JSON 错误体，客户端收到 403 后停止重连。
 
 ### 2.4 Workbench（6）
 

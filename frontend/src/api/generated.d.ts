@@ -8,7 +8,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 账号密码登录 */
+        /**
+         * 账号密码登录
+         * @description 密码校验通过且确认账号停用时返回 401 AUTH_ACCOUNT_DISABLED。 账号不存在或密码错误统一返回 401 UNAUTHORIZED。
+         */
         post: operations["login"];
         delete?: never;
         options?: never;
@@ -23,7 +26,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 获取当前登录用户信息 */
+        /**
+         * 获取当前登录用户信息
+         * @description 令牌有效且确认账号停用时返回 401 AUTH_ACCOUNT_DISABLED。 缺少或无效令牌返回 401 UNAUTHORIZED，过期令牌返回 401 TOKEN_EXPIRED。
+         */
         get: operations["getCurrentUser"];
         put?: never;
         post?: never;
@@ -216,7 +222,7 @@ export interface paths {
         };
         /**
          * 聊天事件 SSE 推送（message.created 等）
-         * @description text/event-stream。事件类型：message.created（payload: {conversationId, messageId, senderId, sentAt}）、 conversation.updated（可选）；心跳为注释帧。客户端重连后可调用 REST 拉取增量兜底； service 使用 REST 发送消息，不通过 SSE 上行。
+         * @description text/event-stream。事件类型：message.created（payload: {conversationId, messageId, senderId, sentAt}）、 conversation.updated（可选）；心跳为注释帧。客户端重连后可调用 REST 拉取增量兜底； service 使用 REST 发送消息，不通过 SSE 上行。已认证的系统管理员在建立 SSE 流前收到 403。
          */
         get: operations["streamChat"];
         put?: never;
@@ -620,7 +626,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        ErrorCode: "BAD_REQUEST" | "VALIDATION_ERROR" | "UNAUTHORIZED" | "TOKEN_EXPIRED" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "APPROVAL_ALREADY_DECIDED" | "AGENT_RUN_ACTIVE" | "RATE_LIMITED" | "AGENT_BUSY" | "INTERNAL_ERROR" | "LLM_UPSTREAM_ERROR";
+        ErrorCode: "BAD_REQUEST" | "VALIDATION_ERROR" | "UNAUTHORIZED" | "TOKEN_EXPIRED" | "AUTH_ACCOUNT_DISABLED" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "APPROVAL_ALREADY_DECIDED" | "AGENT_RUN_ACTIVE" | "RATE_LIMITED" | "AGENT_BUSY" | "INTERNAL_ERROR" | "LLM_UPSTREAM_ERROR";
         /** @enum {string} */
         AuditAction: "AUTH_LOGIN" | "AUTH_LOGIN_FAILED" | "AUTH_LOGOUT" | "ACCESS_DENIED" | "ACCOUNT_ENABLED" | "ACCOUNT_DISABLED" | "ACCOUNT_ROLE_CHANGED" | "DIRECT_CREATED" | "MESSAGE_SENT" | "WORKBENCH_REPLY_SENT" | "QUESTION_CREATED" | "QUESTION_REPLIED" | "QUESTION_RESOLVED" | "TASK_CREATED" | "PERSONAL_TODO_UPSERTED" | "PERSONAL_TODO_DELETED" | "SKILL_CREATED" | "SKILL_UPDATED" | "SKILL_TOGGLED" | "MODEL_CONFIG_UPDATED" | "MODEL_CONFIG_TESTED" | "AGENT_SESSION_CREATED" | "AGENT_SESSION_DELETED" | "AGENT_RUN_STARTED" | "AGENT_RUN_FINISHED" | "AGENT_RUN_CANCELLED" | "AGENT_TOOL_APPROVED" | "AGENT_TOOL_REJECTED" | "AGENT_TOOL_EXECUTED" | "DATA_IMPORT";
         /** @enum {string|null} */
@@ -1499,7 +1505,7 @@ export interface components {
                 "application/json": components["schemas"]["ApiError"];
             };
         };
-        /** @description 未登录或令牌无效/过期 */
+        /** @description 认证失败（未登录、凭据或令牌无效、令牌过期、已核实身份的停用账号） */
         Unauthorized: {
             headers: {
                 [name: string]: unknown;
@@ -1784,6 +1790,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     openDirectConversation: {
@@ -1961,6 +1968,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listConversationQuestions: {
