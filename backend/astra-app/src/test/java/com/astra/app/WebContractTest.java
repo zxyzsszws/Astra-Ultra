@@ -4,9 +4,12 @@ import com.astra.app.exception.ApiExceptionHandler;
 import com.astra.app.security.SecurityConfig;
 import com.astra.common.error.BusinessException;
 import com.astra.common.error.ErrorCode;
+import com.astra.core.api.CurrentUserProvider;
+import com.astra.core.api.JwtTokenVerifier;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,6 +22,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({SecurityConfig.class, ApiExceptionHandler.class, WebContractTest.Probe.class})
 class WebContractTest {
   @Autowired MockMvc mvc;
+  @MockBean JwtTokenVerifier tokens;
+  @MockBean CurrentUserProvider users;
 
   @RestController
   static class Probe {

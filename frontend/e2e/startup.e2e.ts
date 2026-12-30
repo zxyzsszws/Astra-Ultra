@@ -15,6 +15,20 @@ for (const width of [1440, 1024]) {
 }
 
 if (process.env.ASTRA_E2E_URL) {
+  test('same-origin login reaches application validation through the proxy', async ({ page }) => {
+    await page.goto('/login')
+    const result = await page.evaluate(async () => {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+      return { status: response.status, body: await response.json() }
+    })
+    expect(result.status).toBe(400)
+    expect(result.body).toMatchObject({ code: 'VALIDATION_ERROR', requestId: expect.any(String) })
+  })
+
   test('reverse proxy keeps internal health private and preserves API authentication', async ({ request }) => {
     expect((await request.get('/actuator/health')).status()).toBe(404)
     for (const endpoint of ['/api/auth/me', '/api/chat/stream', '/api/agent/runs/1/stream?afterSeq=0']) {

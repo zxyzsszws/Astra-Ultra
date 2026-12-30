@@ -2,6 +2,7 @@ package com.astra.core.identity.service;
 
 import com.astra.common.error.BusinessException;
 import com.astra.common.error.ErrorCode;
+import com.astra.core.api.JwtTokenVerifier;
 import com.astra.core.config.JwtProperties;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
@@ -22,7 +23,7 @@ import org.springframework.stereotype.Component;
  * #14 的 app 侧 JwtAuthenticationFilter 可直接复用本组件。
  */
 @Component
-public class JwtTokenService {
+public class JwtTokenService implements JwtTokenVerifier {
   private final SecretKey key;
   private final Duration ttl;
 
@@ -51,6 +52,7 @@ public class JwtTokenService {
   }
 
   /** 解析 Bearer 令牌并返回 userId；过期抛 TOKEN_EXPIRED，无效/缺失抛 UNAUTHORIZED。 */
+  @Override
   public long verify(String token) {
     try {
       Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
