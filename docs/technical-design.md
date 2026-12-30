@@ -298,12 +298,13 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 |---|---|---|---|
 | `mysql` | `mysql:8.0` | 内部 3306（本地开发可映射 13306） | 数据卷 `mysql-data`，初始化仅创建库和用户。Flyway 建表，健康检查用应用账号执行 `SELECT 1` |
 | `redis` | `redis:7-alpine` | 内部 6379 | 数据卷可持久化；不对外暴露（生产）；healthcheck `redis-cli ping` |
-| `backend` | 多阶段构建 Maven→JRE（`eclipse-temurin:17-jre`） | 内部 8080 | 依赖 mysql/redis healthcheck；环境变量注入配置；JVM 内存参数按环境设置；健康检查 `/actuator/health`（仅内网） |
-| `frontend` | Node 构建 `dist` → `nginx:1.27-alpine` | 80（默认映射至 127.0.0.1:8080） | 静态资源 + 反向代理 `/api`、SSE、`/actuator` 不外露；SPA history fallback |
+| `backend` | JRE 运行镜像（`eclipse-temurin:17-jre`），构建上下文仅复制宿主机 `mvn -B -DskipTests package` 生成的 `astra-app/target/astra-app-*.jar` | 内部 8080 | 依赖 mysql/redis healthcheck；环境变量注入配置；JVM 内存参数按环境设置；健康检查 `/actuator/health`（仅内网） |
+| `db-seed` | `mysql:8.0` 一次性初始化服务 | 无 | 依赖 backend healthy（Flyway 完成）；挂载 `database/02_seed_sample.sql`；仅当 `ASTRA_SEED_SAMPLE=true`（Compose 默认）且 `iam_user` 为空时导入一次，完成后退出 0；仅用于本地演示/测试，生产部署关闭或不启用 |
+| `frontend` | Node 构建 `dist` → `nginx:1.27-alpine` | 80（默认映射至 127.0.0.1:8080） | 依赖 backend healthy 与 db-seed 成功完成；静态资源 + 反向代理 `/api`、SSE、`/actuator` 不外露；SPA history fallback |
 | 可选 `backup` | 定时 dump（非 P0 必需） | — | 演示环境可手动 `mysqldump` |
 
 - 开发模式：按 [启动说明](../README.md) 初始化环境，`docker compose -f compose.yaml -f compose.dev.yaml up -d --wait mysql redis`，本机后端连接回环端口 13306、16379；前端 `npm run dev`（Vite 代理 `/api` 到 `http://localhost:8080`）。
-- 演示/一键模式：`docker compose up -d --build --wait --wait-timeout 240`；首次启动后执行 Flyway 自动建表；样例数据由启动脚本或手动导入（`database/02_seed_sample.sql`），生产 profile 不自动导入样例。
+- 演示/一键模式：宿主机先在 `backend/` 执行 `mvn -B -DskipTests package`，再 `docker compose up -d --build --wait --wait-timeout 240`；首次启动执行 Flyway 自动建表，随后 `db-seed` 自动导入样例数据（已有数据卷跳过；`ASTRA_SEED_SAMPLE=false` 可关闭）。该模式仅用于本地演示/测试，生产 profile 不自动导入样例。
 - Nginx 关键配置：
   - `location /api/` → `proxy_pass http://backend:8080;`，SSE 路径关闭 `proxy_buffering`、`proxy_read_timeout 600s`、HTTP/1.1；
   - `location /` → `try_files $uri $uri/ /index.html;`；
@@ -323,6 +324,7 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 | `ASTRA_CORS_ALLOWED_ORIGINS` | 跨域白名单（dev：`http://localhost:5173`） |
 | `ASTRA_MESSAGE_DEDUPE_BUCKET_SECONDS` | 幂等窗口（默认 60） |
 | `ASTRA_LOG_LEVEL` | 日志级别（prod=INFO，禁止 DEBUG 打正文） |
+| `ASTRA_SEED_SAMPLE` | Compose `db-seed` 开关（默认 `true`，仅本地演示/测试；生产设为 `false` 或不使用 Compose 种子服务） |
 
 - 不把真实密码/Key 提交到 git；提供 `.env.example`（仅占位）。
 - 数据库迁移：Flyway 启动时自动执行；回滚策略为新增修复脚本，不手动改库。

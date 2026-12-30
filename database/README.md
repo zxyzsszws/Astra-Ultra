@@ -19,6 +19,8 @@ mysql --default-character-set=utf8mb4 -u root -p astra_test --execute="source da
 
 seed 不切换数据库。脚本在导入期间关闭外键检查，重复执行会因主键冲突报错。请在独立新库复测。01_schema.sql 仅供脱离应用的设计验证，会删除同名表且不创建 Flyway 历史；不得对项目运行库执行。非空无历史的旧库先保留备份，另建新库。
 
+使用仓库根目录 [Compose 一键启动](../README.md) 时，无需手动执行上述命令：`db-seed` 一次性服务会在 backend 健康检查通过（Flyway 完成）后自动导入本样例数据；`iam_user` 已有数据时会跳过，`ASTRA_SEED_SAMPLE=false` 可关闭。该行为仅用于本地演示/测试，重置需先确认后执行 `docker compose down -v` 再启动。
+
 ## 样例数据概览
 
 - 账号 21 个：`U001`~`U020`（业务用户）+ `SA01`（内置系统管理员，`角色=ADMIN`，`平台运维`）

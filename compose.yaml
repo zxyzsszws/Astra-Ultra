@@ -56,11 +56,41 @@ services:
       retries: 20
       start_period: 30s
 
+  db-seed:
+    image: mysql:8.0
+    entrypoint: ['sh', '-ec']
+    command:
+      - |
+        if [ "$$ASTRA_SEED_SAMPLE" != "true" ]; then
+          echo "ASTRA_SEED_SAMPLE is disabled; skipping sample data import."
+          exit 0
+        fi
+        export MYSQL_PWD="$$MYSQL_PASSWORD"
+        count=$$(mysql -h mysql -u astra -N -B astra -e "SELECT COUNT(*) FROM iam_user")
+        if [ "$$count" != "0" ]; then
+          echo "Existing iam_user rows ($$count); skipping sample data import."
+          exit 0
+        fi
+        echo "Importing database/02_seed_sample.sql ..."
+        mysql --default-character-set=utf8mb4 -h mysql -u astra astra < /seed/02_seed_sample.sql
+        echo "Sample data import completed."
+    environment:
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
+      ASTRA_SEED_SAMPLE: ${ASTRA_SEED_SAMPLE:-true}
+    volumes:
+      - ./database/02_seed_sample.sql:/seed/02_seed_sample.sql:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: "no"
+
   frontend:
     build: ./frontend
     depends_on:
       backend:
         condition: service_healthy
+      db-seed:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${ASTRA_HTTP_PORT:-8080}:80"
     healthcheck:
