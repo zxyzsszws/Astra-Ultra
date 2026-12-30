@@ -222,6 +222,7 @@
 - 分支须包含最新 `main`。最新提交对应的 `backend`、`frontend`、`compose` 必须全部通过，所有讨论已解决且无 S0/S1 缺陷。前端改动附关键页面截图/录屏；接口/迁移改动附对应文档与测试结果。
 - 共享账号的验收结论和复验记录写在 PR 时间线，标明核对人或角色、所审提交 SHA、CI 证据和剩余阻断项。关联 Issue 跟踪修复与进度，具体见 [GitHub 协作流程](github-mcp-workflow.md)。
 - 阻断项：任何 S0/S1；密钥泄露；`prototype/` 被修改；跨模块 Mapper 违规；未更新 OpenAPI 的接口变更；未提供迁移脚本的表结构变更；跳过测试。
+- 默认用 Squash and merge。合并完成以 PR 的 `Merged` 状态和合并提交进入 `main` 的历史为准。核验与模块分支同步见 [GitHub 协作流程 §6.1](github-mcp-workflow.md#61-分支与提交)。
 - 合并后 `main` 立即触发完整 CI；失败则回滚或负责人立即修复（S0/S1 需记录事故说明）。
 
 ### 6.3 豁免流程

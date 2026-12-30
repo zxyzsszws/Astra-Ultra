@@ -153,9 +153,9 @@
    - 存在阻断项 → 在 PR 本身写明原因和复验条件，保留待修的 PR。对不必要、越界或重复的 PR，说明原因及记录链接后按授权关闭。除非与作者或用户确认，不直接修改作者分支；
    - 合并冲突：先判断是否跨模块/大范围；能协调的让作者 rebase/解决，确需验收处理时在保留作者意图前提下小范围解决并记录。
 4. **处理后状态**：
-   - 重新检查 `main` 是否仍包含正确提交/文件（可用 `list_commits`/`get_file_contents`）；
+   - 核对 PR 已显示 `Merged`，并确认合并提交位于 `main` 的历史中。Squash 合并的核验方式见 §6.1；
    - 处理/评估 open 变更请求（按 §4.2/§4.4）；
-   - 必要时清理已合并分支；
+   - 必要时清理已合并的临时分支，保留四个 `dev/<module>` 长期分支；
    - 输出本轮处理摘要（处理了哪些 PR/Issue、合并/关闭/待办、未解决的阻塞项与原因）给用户。
 5. **模板/门禁维护**：验收角色维护 PR/Issue 模板、标签/里程碑、门禁记录；按用户授权同步更新相关规则文档。
 
@@ -244,6 +244,29 @@
 - 其他协作（`docs/`、用户指令的临时任务）分支由验收负责人/用户指定；不得用 `main` 直接作为功能开发分支。
 - 提交：Conventional Commits（`feat(core): ...`、`fix(workbench): ...`、`docs: ...`）；一次提交聚焦一个主题。
 - 合并：默认 **squash merge** 到 `main`（PR 标题符合提交规范；验收负责人执行）。合并后模块 owner 将 `main` 同步回 `dev/<module>`。
+
+#### 核验 squash 合并
+
+GitHub 的 Squash and merge 会将 PR 的改动汇总为 `main` 上的一个新提交。该提交只有一个父提交，长期模块分支仍保留原有提交。分支图没有汇合边是正常结果，PR 头提交也可能无法从 `main` 的祖先链找到。[GitHub 合并方式说明](https://docs.github.com/en/pull-requests/reference/pull-request-merges#squash-and-merge-your-commits)
+
+在 PR 页面确认状态为 `Merged`、目标分支为 `main`，并记下页面显示的合并提交 SHA。以 [PR #10](https://github.com/zxyzsszws/Astra-Ultra/pull/10) 为例，`dev/frontend` 在合并时的头提交是 `6b245b0`，合并提交是 `aa4fd81`。可在本地核对合并提交是否已进入远端 `main`。
+
+```powershell
+git fetch origin
+git merge-base --is-ancestor aa4fd81 origin/main
+git diff --exit-code 6b245b0 aa4fd81
+```
+
+`git merge-base --is-ancestor` 返回 0 表示合并提交已进入远端 `main` 的历史。例子中的 `git diff` 返回 0 且没有差异输出，说明这两个提交的文件内容一致。后续核验请使用该 PR 的合并记录和当时的两个 SHA。
+
+合并后，模块负责人继续使用原有 `dev/<module>` 分支。在干净的工作区合入最新的 `origin/main`，再正常推送。下面以 `dev/frontend` 为例。
+
+```powershell
+git fetch origin
+git switch dev/frontend
+git merge origin/main
+git push origin dev/frontend
+```
 
 ### 6.2 PR 模板（`.github/PULL_REQUEST_TEMPLATE.md`）
 
