@@ -46,9 +46,10 @@ Iter 3 C1/C2 增量（`#54`/`#53`）：
 
 ## Iter 3 并发幂等修复（#66 / 技术方案 §3.4）
 
-- 根因：MySQL 默认 `REPEATABLE-READ` 下，发送请求（含独立请求与已做过读取的外层工作台事务）可能在等待会话锁前已建立一致性读快照；锁后普通 `SELECT` 看不到先提交者的去重记录/消息，继续插入触发 `chat_message_dedupe` 唯一键 1062，HTTP 返回 500。
-- 修复：会话锁后对去重表查询使用当前读（`findByClientKey`/`findInWindow` 的 `FOR UPDATE`）；回放原消息、回放提及及引用目标校验使用 `FOR SHARE` 当前读。所有读取仍复用会话行锁串行发送，不新增迁移、不修改隔离级别/配置、不拆事务、不吞唯一冲突；指纹冲突仍由业务层抛出 409。
-- 结果：默认隔离级别下，4 个并发 HTTP 发送同参（有键/无键）均 4×200、同一 `message.id`、仅一份 `deduplicated=false`；同键不同正文 1×200+3×409；含提及/引用的同键绑定冲突同样 1×200+3×409；新消息、去重记录、审计、提交后通知各一次。
+- 首轮（PR #67）：MySQL 默认 `REPEATABLE-READ` 下，请求在等待会话锁前已建立一致性读快照，锁后普通 `SELECT` 看不到先提交者的去重记录，继续插入触发 `chat_message_dedupe` 唯一键 1062/500。曾以锁后 `FOR UPDATE` 当前读修复同会话可见性；但跨会话并发时，去重表未命中键的锁定读会在共享 `uk_chat_dedupe_client` 上取得 supremum/稀疏 gap lock（`findInWindow` 实际走 `uk_chat_dedupe_client` + filesort），不同会话行锁无法隔离，形成间隙锁与插入意向锁 1213。
+- 现修复：独立发送把会话行锁作为第一笔数据库操作（锁定读不建立一致性读快照），锁后的活跃用户/成员校验及普通查询建立锁后快照；去重、引用目标、回放原消息/提及全部改为普通读，不再在共享去重索引上加锁。外层事务（如 Workbench）锁会话后通过短 `REQUIRES_NEW` 只读事务 `MessageSendVisibilityReader` 读取最新已提交视图；先评估外层事务当前视图以保留本事务未提交消息的回放，再评估新视图；写仍加入调用方事务，不拆消息事务。未改隔离级别/配置/迁移/契约，无全局串行化、无重试、不吞唯一冲突或异常。
+- 另一竞态根因：临时消息 code 原为 `"MA-" + System.nanoTime()`，并发线程可能取到相同值，在 `uk_chat_message_code` 形成唯一键 gap 死锁；现改为 UUID 截断的高熵占位，插入后仍更新为正式 `MA{id}`。
+- 结果：默认隔离级别下，4 个并发 HTTP 发送同参（有键/无键）均 4×200、同一 `message.id`、仅一份 `deduplicated=false`；同键不同正文/提及/引用 1×200+3×409；跨会话独立发送（同/不同发送人，10 轮×3，有键/无键）30/30 均 200、非重放、ID 各异、消息/去重/审计/提交后通知各一次；外层旧快照并发 30/30 成功；外层事务内连续 send（有键/无键）可回放本事务未提交记录。
 - 外层事务兼容：先建立一致性读快照的外层事务在锁后仍能读到并回放先提交消息、校验新提交的引用目标、识别同键改参冲突；外层回滚时消息/提及/去重/审计零残留且不发布通知。
 - 时间边界：客户端键 24 小时内同键改参 409、超过 24 小时后清理旧键并允许新消息；无键内容窗口超过 60 秒后重新发送新消息。
 
@@ -90,7 +91,7 @@ mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify    # 含真实 MySQ
 - `support/CoreMysqlTestBase`：MySQL8 + Redis7 容器、Flyway 正式迁移建表、样例口径夹具（U008/会话 4/消息 803/U020 非成员/U019 停用/SA01 管理员）。
 - `CoreServicesMysqlTest`：六个接口的服务级验证（停用信号、审计落库、成员裁剪、管理员隔离、同键重放/409（含入口/提及/引用绑定）/窗口去重、非法引用与 @）。
 - `AuthChatHttpMysqlTest`：MockMvc + 测试 JWT 过滤器（`support/CoreTestSecurityConfiguration`，镜像 app 安全链）：登录成功/凭据错误/停用/过期 token、错误信封 requestId、管理员 403（含 SSE 不建流）、非成员 404、HTTP 重放与 409、SSE 建流与提交后 `message.created` 推送。
-- `MessageIdempotencyConcurrencyMysqlTest`：9 项真实 MySQL 默认 REPEATABLE-READ 测试——在会话锁入口设置同步屏障，覆盖 4 并发同参（有键/无键）4×200 与同一消息、同键异正文/异绑定 1×200+3×409、外层事务旧快照回放/引用新消息/改参冲突/回滚零残留、BR-13 24h 与 60s 时间边界；核对消息、去重、审计、提交后通知各一次。
+- `MessageIdempotencyConcurrencyMysqlTest`：14 项真实 MySQL 默认 REPEATABLE-READ 测试——在会话锁入口设置同步屏障，覆盖 4 并发同参（有键/无键）4×200 与同一消息、同键异正文/异绑定 1×200+3×409、外层四并发同键回放、跨会话同发送人/不同发送人 10 轮×3 共 30/30 均成功、外层旧快照并发 30/30、外层旧快照回放/引用新消息/改参冲突/回滚零残留、外层同事务自回放、BR-13 24h 与 60s 时间边界；核对消息、去重、审计、提交后通知各一次。
 - `AdminHttpMysqlTest`：管理员列表/统计/筛选/分页；401/403；启停与角色修改；旧令牌即时生效；内置管理员/当前账号/最后管理员保护；无效请求；审计筛选分页、只读与敏感 detail 过滤。
 - `AdminAuditFailureMysqlTest`：注入失败的 `AuditService`，验证状态和角色变更在审计写入异常时回滚且不留下审计行。
 - `AdminConcurrencyMysqlTest`：真实 MySQL 下在 `lockActiveAdmins` 入口设置同步屏障，覆盖两位管理员同时自降级、角色降级与停用并发；验证一笔 200、一笔 409 CONFLICT、无 500，保留 1 位启用管理员、仅新增 1 条成功审计，并核对旧令牌权限变化。
@@ -116,4 +117,5 @@ Docker MySQL8（`02_seed_sample.sql`，21 账号/10000 消息）+ Redis7 下，�
 - 管理员接口沿用既有 OpenAPI 契约，未新增/修改公共契约文件；本次前端管理页真实联调由前端 PR #10 复验。
 - Iter 3 C1/C2 未新增迁移/索引：沿用 `idx_chat_message_conversation_time`（快照查询 FORCE INDEX）与 `uk_chat_conversation_code`；候选模糊搜索在大量数据下无专用全文索引，需后续迁移由验收负责人协调。
 - 当前可读会话即成员会话，`canSend` 在正常列表/详情中为 true；false 分支由只读写入策略测试替身验证，生产写权限仍由 `ConversationQuery.requireWritable`/发送校验实时决定。
+- 外层事务发送在锁会话后为取得已提交视图会额外使用一个短只读连接（`REQUIRES_NEW` 只读，写入仍并入调用方事务）；验收的 4 并发 Workbench 回复在默认连接池（10）下可满足。若后续外层并发更高，需验收协调连接池配置，或由调用方在事务最开始先锁会话（公共边界调整）。
 - M0 内存替身仅用于测试，不得注册到生产上下文。

@@ -14,10 +14,6 @@ public interface ChatMessageMapper extends BaseMapper<ChatMessage> {
   @Select("SELECT MAX(id) FROM chat_message WHERE conversation_id = #{conversationId}")
   Long selectMaxId(@Param("conversationId") long conversationId);
 
-  /** 会话锁后的当前读：引用校验与幂等回放需看到外层旧快照之后提交的原消息。 */
-  @Select("SELECT * FROM chat_message WHERE id = #{id} FOR SHARE")
-  ChatMessage selectByIdForShare(@Param("id") long id);
-
   /**
    * 稳定快照分页查询：限定会话、快照上界与时间窗，按 (sent_at DESC, id DESC) 严格从锚点之后读取。
    * 复用 idx_chat_message_conversation_time(conversation_id, sent_at, id)；fetchLimit 为 limit + 1

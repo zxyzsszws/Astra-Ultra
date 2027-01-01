@@ -9,8 +9,7 @@ import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface ChatMessageMentionMapper extends BaseMapper<ChatMessageMention> {
-  /** 会话锁后的当前读：幂等回放需看到先提交者的提及记录。 */
-  @Select("SELECT * FROM chat_message_mention WHERE message_id = #{messageId} "
-      + "ORDER BY id FOR SHARE")
-  List<ChatMessageMention> selectByMessageIdForShare(@Param("messageId") long messageId);
+  /** 幂等回放读取原消息的提及；发送事务在会话锁后读取已提交视图，不在这里加锁。 */
+  @Select("SELECT * FROM chat_message_mention WHERE message_id = #{messageId} ORDER BY id")
+  List<ChatMessageMention> selectByMessageId(@Param("messageId") long messageId);
 }

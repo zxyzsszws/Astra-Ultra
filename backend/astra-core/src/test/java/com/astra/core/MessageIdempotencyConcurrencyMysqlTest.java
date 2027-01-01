@@ -54,8 +54,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * #66 真实 MySQL（默认 REPEATABLE-READ）幂等并发回归：
- * 4 个独立 HTTP 发送在会话锁前均已建立事务快照，锁后必须通过当前读看到先提交者的去重记录、
- * 原消息与提及；覆盖同参（有键/无键）、同键异参、外层一致读事务与回滚、BR-13 时间边界。
+ * 同会话 4 并发、同键异参/绑定冲突、外层旧快照回放/引用/冲突/回滚、BR-13 边界；
+ * 跨会话（同发送人/不同发送人）30/30 独立发送、外层旧快照并发 30/30 与同事务自回放；
+ * 覆盖独立发送锁后建立快照、外层短只读新鲜视图和临时消息 code 高熵占位。
  */
 @EnabledIfSystemProperty(named = "astra.containers", matches = "true")
 @Import(MessageIdempotencyConcurrencyMysqlTest.LockSyncConfiguration.class)
@@ -412,19 +413,234 @@ class MessageIdempotencyConcurrencyMysqlTest extends CoreMysqlTestBase {
     assertThat(windowAfter.message().id()).isNotEqualTo(windowFirst.message().id());
   }
 
+  @Test
+  void outerTransactionReplaysOwnUncommittedKeyedAndKeylessSend() {
+    assertDefaultIsolation();
+    long messagesBefore = messages.selectCount(null);
+    long dedupesBefore = dedupes.selectCount(null);
+    long auditsBefore = messageAuditCount();
+    TransactionTemplate outer = new TransactionTemplate(transactionManager);
+    outer.executeWithoutResult(status -> {
+      MessageCommand.Send keyed = new MessageCommand.Send(
+          CONVERSATION, "外层未提交同键", null, Set.of(), "outer-own-key", "chat");
+      MessageCommand.Result firstKeyed = messageCommand.send(U008, keyed);
+      MessageCommand.Result replayKeyed = messageCommand.send(U008, keyed);
+      assertThat(replayKeyed.deduplicated()).isTrue();
+      assertThat(replayKeyed.message().id()).isEqualTo(firstKeyed.message().id());
+
+      MessageCommand.Send keyless = new MessageCommand.Send(
+          CONVERSATION, "外层未提交无键", null, Set.of(), null, "chat");
+      MessageCommand.Result firstKeyless = messageCommand.send(U008, keyless);
+      MessageCommand.Result replayKeyless = messageCommand.send(U008, keyless);
+      assertThat(replayKeyless.deduplicated()).isTrue();
+      assertThat(replayKeyless.message().id()).isEqualTo(firstKeyless.message().id());
+    });
+    assertThat(messages.selectCount(null)).isEqualTo(messagesBefore + 2);
+    assertThat(dedupes.selectCount(null)).isEqualTo(dedupesBefore + 2);
+    assertThat(messageAuditCount()).isEqualTo(auditsBefore + 2);
+  }
+
+  @Test
+  void fourOuterTransactionsWithEarlierSnapshotReplaySameKey() throws Exception {
+    assertDefaultIsolation();
+    String content = "外层四并发同键";
+    String key = "outer-four-concurrent-key";
+    MessageCommand.Send command =
+        new MessageCommand.Send(CONVERSATION, content, null, Set.of(), key, "chat");
+    long messagesBefore = messages.selectCount(null);
+    long dedupesBefore = dedupes.selectCount(null);
+    long auditsBefore = messageAuditCount();
+    EventCapture capture = subscribeMembers();
+    ExecutorService pool = Executors.newFixedThreadPool(4);
+    TransactionTemplate outer = new TransactionTemplate(transactionManager);
+    CountDownLatch readsDone = new CountDownLatch(4);
+    CountDownLatch go = new CountDownLatch(1);
+    List<Future<MessageCommand.Result>> futures = new ArrayList<>();
+    try {
+      for (int i = 0; i < 4; i++) {
+        futures.add(pool.submit(() -> outer.execute(status -> {
+          assertThat(users.selectById(8L)).isNotNull();
+          readsDone.countDown();
+          awaitLatch(go, 30);
+          return messageCommand.send(U008, command);
+        })));
+      }
+      assertThat(readsDone.await(30, TimeUnit.SECONDS)).isTrue();
+      go.countDown();
+      List<MessageCommand.Result> results = new ArrayList<>();
+      for (Future<MessageCommand.Result> future : futures) {
+        results.add(future.get(60, TimeUnit.SECONDS));
+      }
+      assertThat(results).allSatisfy(result -> assertThat(result).isNotNull());
+      assertThat(results.stream().filter(result -> !result.deduplicated()).count()).isEqualTo(1);
+      assertThat(results.stream().map(result -> result.message().id()).distinct().count())
+          .isEqualTo(1);
+      long messageId = results.get(0).message().id();
+      assertThat(messages.selectCount(null)).isEqualTo(messagesBefore + 1);
+      assertThat(dedupes.selectCount(null)).isEqualTo(dedupesBefore + 1);
+      assertThat(messageAuditCount()).isEqualTo(auditsBefore + 1);
+      assertOneEventSet(capture, messageId);
+    } finally {
+      go.countDown();
+      capture.close();
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void crossConversationSameSenderKeyedAndKeylessSendsAllSucceed() throws Exception {
+    assertDefaultIsolation();
+    addCrossConversationFixtures();
+    String token = login("U008");
+    long messagesBefore = messages.selectCount(null);
+    long dedupesBefore = dedupes.selectCount(null);
+    long auditsBefore = messageAuditCount();
+    EventCapture capture = subscribeMembers();
+    List<Long> ids = new ArrayList<>();
+    try {
+      for (int round = 0; round < 10; round++) {
+        List<HttpSendCall> calls = new ArrayList<>();
+        for (long conversationId : List.of(1L, 3L, 4L)) {
+          String content = "case-" + round + "-room-" + conversationId;
+          String key = round % 2 == 0 ? content : null;
+          calls.add(new HttpSendCall(token, conversationId, key,
+              "{\"content\":\"" + content + "\"}"));
+        }
+        List<MvcResult> results = runConcurrentHttp(calls);
+        assertThat(statuses(results)).as("第 %d 轮跨会话独立发送", round).containsOnly(200);
+        List<JsonNode> bodies = bodies(results);
+        assertRequestIds(bodies);
+        assertThat(bodies).allSatisfy(this::assertSuccessEnvelope);
+        assertThat(bodies).allSatisfy(node ->
+            assertThat(node.at("/data/deduplicated").asBoolean()).isFalse());
+        ids.addAll(messageIds(bodies));
+      }
+      assertThat(ids).hasSize(30).doesNotHaveDuplicates();
+      assertThat(messages.selectCount(null)).isEqualTo(messagesBefore + 30);
+      assertThat(dedupes.selectCount(null)).isEqualTo(dedupesBefore + 30);
+      assertThat(messageAuditCount()).isEqualTo(auditsBefore + 30);
+      assertEventsFor(ids, capture);
+    } finally {
+      capture.close();
+    }
+  }
+
+  @Test
+  void crossConversationDifferentSendersKeyedAndKeylessSendsAllSucceed() throws Exception {
+    assertDefaultIsolation();
+    addCrossConversationFixtures();
+    List<String> tokens = List.of(login("U002"), login("U008"), login("U011"));
+    List<Long> senderIds = List.of(2L, 8L, 11L);
+    List<Long> conversationIds = List.of(1L, 3L, 4L);
+    long messagesBefore = messages.selectCount(null);
+    long dedupesBefore = dedupes.selectCount(null);
+    long auditsBefore = messageAuditCount();
+    EventCapture capture = subscribeMembers();
+    List<Long> ids = new ArrayList<>();
+    try {
+      for (int round = 0; round < 10; round++) {
+        List<HttpSendCall> calls = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+          long conversationId = conversationIds.get((i + round) % 3);
+          String content = "case-" + round + "-user-" + senderIds.get(i) + "-room-"
+              + conversationId;
+          String key = round % 2 == 0 ? content : null;
+          calls.add(new HttpSendCall(tokens.get(i), conversationId, key,
+              "{\"content\":\"" + content + "\"}"));
+        }
+        List<MvcResult> results = runConcurrentHttp(calls);
+        assertThat(statuses(results)).as("第 %d 轮不同发送人跨会话发送", round).containsOnly(200);
+        List<JsonNode> bodies = bodies(results);
+        assertRequestIds(bodies);
+        assertThat(bodies).allSatisfy(this::assertSuccessEnvelope);
+        assertThat(bodies).allSatisfy(node ->
+            assertThat(node.at("/data/deduplicated").asBoolean()).isFalse());
+        ids.addAll(messageIds(bodies));
+      }
+      assertThat(ids).hasSize(30).doesNotHaveDuplicates();
+      assertThat(messages.selectCount(null)).isEqualTo(messagesBefore + 30);
+      assertThat(dedupes.selectCount(null)).isEqualTo(dedupesBefore + 30);
+      assertThat(messageAuditCount()).isEqualTo(auditsBefore + 30);
+      assertEventsFor(ids, capture);
+    } finally {
+      capture.close();
+    }
+  }
+
+  @Test
+  void crossConversationSendsInsideOuterTransactionWithEarlierSnapshotAllSucceed() throws Exception {
+    assertDefaultIsolation();
+    addCrossConversationFixtures();
+    long messagesBefore = messages.selectCount(null);
+    long dedupesBefore = dedupes.selectCount(null);
+    long auditsBefore = messageAuditCount();
+    EventCapture capture = subscribeMembers();
+    ExecutorService pool = Executors.newFixedThreadPool(3);
+    TransactionTemplate outer = new TransactionTemplate(transactionManager);
+    List<Long> ids = new ArrayList<>();
+    try {
+      for (int round = 0; round < 10; round++) {
+        CountDownLatch readsDone = new CountDownLatch(3);
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<MessageCommand.Result>> futures = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+          final long conversationId = List.of(1L, 3L, 4L).get(i);
+          final String content = "case-" + round + "-outer-room-" + conversationId;
+          final String key = round % 2 == 0 ? content : null;
+          futures.add(pool.submit(() -> outer.execute(status -> {
+            // 外层调用方先做一致性读，随后才进入 send；锁会话后必须看到先提交者数据。
+            assertThat(users.selectById(8L)).isNotNull();
+            readsDone.countDown();
+            awaitLatch(go, 30);
+            return messageCommand.send(U008, new MessageCommand.Send(
+                conversationId, content, null, Set.of(), key, "chat"));
+          })));
+        }
+        try {
+          assertThat(readsDone.await(30, TimeUnit.SECONDS))
+              .as("第 %d 轮三个外层事务均已建立一致性读快照", round).isTrue();
+          go.countDown();
+          for (Future<MessageCommand.Result> future : futures) {
+            MessageCommand.Result result = future.get(60, TimeUnit.SECONDS);
+            assertThat(result).isNotNull();
+            assertThat(result.deduplicated()).isFalse();
+            ids.add(result.message().id());
+          }
+        } finally {
+          go.countDown();
+        }
+      }
+      assertThat(ids).hasSize(30).doesNotHaveDuplicates();
+      assertThat(messages.selectCount(null)).isEqualTo(messagesBefore + 30);
+      assertThat(dedupes.selectCount(null)).isEqualTo(dedupesBefore + 30);
+      assertThat(messageAuditCount()).isEqualTo(auditsBefore + 30);
+      assertEventsFor(ids, capture);
+    } finally {
+      capture.close();
+      pool.shutdownNow();
+    }
+  }
+
   private List<MvcResult> runConcurrently(String token, List<SendCall> calls) throws Exception {
+    List<HttpSendCall> httpCalls = calls.stream().map(call ->
+        new HttpSendCall(token, CONVERSATION, call.idempotencyKey(), call.body())).toList();
+    return runConcurrentHttp(httpCalls);
+  }
+
+  private List<MvcResult> runConcurrentHttp(List<HttpSendCall> calls) throws Exception {
     ExecutorService pool = Executors.newFixedThreadPool(calls.size());
     CountDownLatch start = new CountDownLatch(1);
     lockSyncGate.arm(calls.size());
     List<Future<MvcResult>> futures = new ArrayList<>();
     try {
-      for (SendCall call : calls) {
+      for (HttpSendCall call : calls) {
         futures.add(pool.submit(() -> {
           start.await();
-          MockHttpServletRequestBuilder request = post("/api/conversations/4/messages")
-              .header("Authorization", "Bearer " + token)
-              .contentType(MediaType.APPLICATION_JSON)
-              .content(call.body());
+          MockHttpServletRequestBuilder request =
+              post("/api/conversations/" + call.conversationId() + "/messages")
+                  .header("Authorization", "Bearer " + call.token())
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(call.body());
           if (call.idempotencyKey() != null) {
             request.header("X-Idempotency-Key", call.idempotencyKey());
           }
@@ -433,7 +649,7 @@ class MessageIdempotencyConcurrencyMysqlTest extends CoreMysqlTestBase {
       }
       start.countDown();
       assertThat(lockSyncGate.awaitArrivals(20, TimeUnit.SECONDS))
-          .as("并发请求均已在事务内建立快照并到达会话锁").isTrue();
+          .as("并发请求均已到达会话锁（独立请求在锁后建立快照）").isTrue();
       lockSyncGate.release();
       lockSyncGate.disarm();
       List<MvcResult> results = new ArrayList<>();
@@ -445,6 +661,38 @@ class MessageIdempotencyConcurrencyMysqlTest extends CoreMysqlTestBase {
       lockSyncGate.release();
       lockSyncGate.disarm();
       pool.shutdownNow();
+    }
+  }
+
+  private void addCrossConversationFixtures() {
+    for (long conversationId : List.of(1L, 3L)) {
+      conversation(conversationId, "C00" + conversationId, "GROUP",
+          "跨会话并发回归" + conversationId, null);
+      member(conversationId, 2L);
+      member(conversationId, 8L);
+      member(conversationId, 11L);
+    }
+  }
+
+  private long messageAuditCount() {
+    return audits.selectCount(new LambdaQueryWrapper<AuditLog>()
+        .eq(AuditLog::getActionType, "MESSAGE_SENT"));
+  }
+
+  private void assertEventsFor(List<Long> messageIds, EventCapture capture) {
+    for (long userId : MEMBERS) {
+      List<ChatEventBus.ChatSseEvent> events = capture.events().get(userId);
+      List<Long> createdIds = events.stream()
+          .filter(event -> "message.created".equals(event.eventName()))
+          .map(event -> (MessageCommandImpl.MessageCreatedPayload) event.payload())
+          .map(MessageCommandImpl.MessageCreatedPayload::messageId)
+          .toList();
+      assertThat(createdIds).as("用户 %d 的 message.created 次数", userId)
+          .containsExactlyInAnyOrderElementsOf(messageIds);
+      assertThat(events.stream()
+          .filter(event -> "conversation.updated".equals(event.eventName())).count())
+          .as("用户 %d 的 conversation.updated 次数", userId)
+          .isEqualTo(messageIds.size());
     }
   }
 
@@ -543,6 +791,8 @@ class MessageIdempotencyConcurrencyMysqlTest extends CoreMysqlTestBase {
 
   record SendCall(String idempotencyKey, String body) {}
 
+  record HttpSendCall(String token, long conversationId, String idempotencyKey, String body) {}
+
   private record EventCapture(Map<Long, List<ChatEventBus.ChatSseEvent>> events,
                               List<ChatEventBus.Subscription> subscriptions) implements AutoCloseable {
     @Override
@@ -551,7 +801,7 @@ class MessageIdempotencyConcurrencyMysqlTest extends CoreMysqlTestBase {
     }
   }
 
-  /** 让所有请求在自己的 REPEATABLE-READ 事务内先建立快照，再一起进入 lockById。 */
+  /** 让所有请求到达 lockById 同步屏障；独立请求在会话锁后建立快照，外层请求可能已有旧快照。 */
   static final class LockSyncGate {
     private volatile CountDownLatch arrivals;
     private volatile CountDownLatch release;
