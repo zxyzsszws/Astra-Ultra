@@ -98,7 +98,12 @@ public class WorkbenchReplyService {
             request.targetConversationId(), request.content(), request.replyToMessageId(), Set.of(),
             clientKey, intent));
         long messageId = result.message().id();
-        Optional<WbQuestionReply> existing = store.findQuestionReplyByMessage(messageId);
+        // A replay may have started before the winner committed, so an ordinary SELECT would use
+        // this transaction's older snapshot. Core releases its conversation lock only after the
+        // winner's whole outer transaction commits; read the binding currently committed.
+        Optional<WbQuestionReply> existing = result.deduplicated()
+            ? store.findQuestionReplyByMessageForShare(messageId)
+            : store.findQuestionReplyByMessage(messageId);
 
         if (result.deduplicated()) {
             WorkbenchDtos.QuestionRefDto actualQuestion = null;
@@ -111,7 +116,8 @@ public class WorkbenchReplyService {
                     || !Objects.equals(existing.get().getQuestionId(), request.questionId())) {
                     throw new BusinessException(ErrorCode.CONFLICT, "重复请求的问题关联不一致");
                 }
-                actualQuestion = readModel.requireQuestionRef(actor, existing.get().getQuestionId());
+                actualQuestion = readModel.requireQuestionRefForReplay(
+                    actor, existing.get().getQuestionId());
             }
             return new WorkbenchDtos.ReplyResultDto(readModel.toMessageDto(actor, result.message()),
                 true, actualQuestion);

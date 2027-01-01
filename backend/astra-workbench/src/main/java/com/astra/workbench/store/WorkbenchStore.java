@@ -39,7 +39,13 @@ public interface WorkbenchStore {
 
     Optional<WbQuestionReply> findQuestionReplyByMessage(long messageId);
 
+    /** Current read used only after a deduplicated send, once the winner has released its lock. */
+    Optional<WbQuestionReply> findQuestionReplyByMessageForShare(long messageId);
+
     void insertQuestionReply(WbQuestionReply reply);
+
+    /** Current read for replay status; callers still apply the normal visibility check. */
+    Optional<WbQuestionThread> findQuestionForShare(long questionId);
 
     List<WbTask> listTasks();
 

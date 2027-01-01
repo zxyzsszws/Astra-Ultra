@@ -422,6 +422,21 @@ public class WorkbenchReadModel {
             question.getStatus(), snapshot.visibleEventId(question));
     }
 
+    /**
+     * Replay after Core has serialized the send: read the committed question status with a current
+     * read, while preserving the normal visibility check against the caller's clipped snapshot.
+     */
+    public WorkbenchDtos.QuestionRefDto requireQuestionRefForReplay(CurrentUser actor, long questionId) {
+        WorkbenchSupport.requireBusinessActor(actor);
+        Snapshot snapshot = snapshot(actor);
+        WbQuestionThread question = store.findQuestionForShare(questionId).orElse(null);
+        if (question == null || !snapshot.questionVisible(question)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "问题不存在或不可见");
+        }
+        return new WorkbenchDtos.QuestionRefDto(question.getId(), question.getCode(), question.getTitle(),
+            question.getStatus(), snapshot.visibleEventId(question));
+    }
+
     public WbEvent requireVisibleEvent(CurrentUser actor, long eventId) {
         WorkbenchSupport.requireBusinessActor(actor);
         Snapshot snapshot = snapshot(actor);

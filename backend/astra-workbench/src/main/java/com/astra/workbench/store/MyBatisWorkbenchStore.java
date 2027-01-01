@@ -128,8 +128,18 @@ public class MyBatisWorkbenchStore implements WorkbenchStore {
     }
 
     @Override
+    public Optional<WbQuestionReply> findQuestionReplyByMessageForShare(long messageId) {
+        return Optional.ofNullable(questionReplyMapper.selectByMessageIdForShare(messageId));
+    }
+
+    @Override
     public void insertQuestionReply(WbQuestionReply reply) {
         questionReplyMapper.insert(reply);
+    }
+
+    @Override
+    public Optional<WbQuestionThread> findQuestionForShare(long questionId) {
+        return Optional.ofNullable(questionMapper.selectByIdForShare(questionId));
     }
 
     @Override
