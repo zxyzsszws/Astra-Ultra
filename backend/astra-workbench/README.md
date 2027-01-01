@@ -34,6 +34,7 @@ record EventOverview(long eventId, String code, String title, String conversatio
 - `GET /api/workbench/candidates?type=EVENT|QUESTION&q=&page=&pageSize=`：事件按编号、标题和可见进展搜索，问题按编号、标题和正文搜索，逐条返回事件内问题并裁剪不可见父事件。
 - `GET /api/workbench/events/overviews?eventIds=2,7`：批量概览。
 - 旧有 `GET /api/workbench/items/{itemType}/{itemId}`、会话相关问题、`POST /api/workbench/replies` 和个人待办接口保持兼容。问题答复使用已有可写目标会话，校验引用证据属于目标会话；重复提交按幂等返回，事务失败不留下消息、答复、状态或审计半成品。
+- 答复重放不跳过校验：Core 返回去重结果后，在调用方事务内以当前读（`FOR SHARE`）核对 `wb_question_reply` 的原绑定，并取问题最新状态后再次复核可见性。真实缺失、空问题关联与绑定不一致仍返回 409；不拆外层事务、不改隔离级别、不跨读 Core 表。
 
 ## 验证
 
@@ -44,3 +45,5 @@ mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify
 ```
 
 无 Docker 的本地环境可先用 `mvn -B verify` 做单测/编译自检，但不能替代容器门禁证据。
+
+答复编排新增 `WorkbenchReplyMysqlTest`（7 项，仅在 `-Dastra.containers=true` 时运行）：在 MySQL 8 默认 `REPEATABLE-READ` 下覆盖有键/无键同参四并发、同键异参 409、普通回复四并发、顺序重放、非成员/管理员/停用账号/隐藏问题权限、以及审计失败后的消息、去重、答复、状态与审计整体回滚。并发用例用事务同步屏障确保四个请求均先建立旧快照，并按 Core #67 的当前读语义与提交后释放时序调用真实 `MessageCommandImpl`。

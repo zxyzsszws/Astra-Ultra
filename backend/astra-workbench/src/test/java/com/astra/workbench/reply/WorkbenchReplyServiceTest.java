@@ -144,6 +144,48 @@ class WorkbenchReplyServiceTest {
     }
 
     @Test
+    void replayReadsBindingAndQuestionStatusOutsideAnOlderSnapshot() {
+        InMemoryWorkbenchStore.State olderSnapshot = store.snapshot();
+        WorkbenchDtos.ReplyRequest request = new WorkbenchDtos.ReplyRequest(4L, 20L,
+            "旧快照中的合法重放", null, List.of());
+        WorkbenchDtos.ReplyResultDto first = service.reply(u008, request, "k-old-snapshot", "req_first");
+
+        store.useStaleReplayView(olderSnapshot);
+        try {
+            WorkbenchDtos.ReplyResultDto replay =
+                service.reply(u008, request, "k-old-snapshot", "req_replay");
+            assertThat(replay.deduplicated()).isTrue();
+            assertThat(replay.message().id()).isEqualTo(first.message().id());
+            assertThat(replay.question().id()).isEqualTo(20L);
+            assertThat(replay.question().status()).isEqualTo("REPLIED");
+            assertThat(store.findQuestionReplyByMessageForShare(first.message().id())).isPresent();
+            assertThat(audit.entries()).hasSize(1);
+        } finally {
+            store.clearStaleReplayView();
+        }
+    }
+
+    @Test
+    void replayRechecksQuestionVisibilityAfterDeduplication() {
+        WorkbenchDtos.ReplyRequest request = new WorkbenchDtos.ReplyRequest(4L, 20L,
+            "重放前撤权", null, List.of());
+        WorkbenchDtos.ReplyResultDto first = service.reply(u008, request, "k-revoked", "req_first");
+        MessageCommand revokingReplay = (actor, command) -> {
+            seed.removeConversationMember(1L, 8L);
+            seed.removeConversationMember(4L, 8L);
+            return new MessageCommand.Result(seed.message(first.message().id()), true);
+        };
+        WorkbenchReplyService replayService = new WorkbenchReplyService(store, readModel, messages,
+            conversations, revokingReplay, audit, clock);
+
+        assertBusinessError(() -> replayService.reply(u008, request, "k-revoked", "req_replay"),
+            ErrorCode.NOT_FOUND);
+        assertThat(store.findQuestionReplyByMessageForShare(first.message().id())).isPresent();
+        assertThat(store.listQuestionReplies()).hasSize(1);
+        assertThat(audit.entries()).hasSize(1);
+    }
+
+    @Test
     void invalidConversationQuestionCitedEvidenceAndReplyTargetAreRejected() {
         int messagesBefore = seed.messages().size();
         assertBusinessError(() -> service.reply(u001, new WorkbenchDtos.ReplyRequest(
