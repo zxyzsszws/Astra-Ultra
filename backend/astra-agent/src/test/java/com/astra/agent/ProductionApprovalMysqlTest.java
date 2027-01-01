@@ -165,6 +165,7 @@ class ProductionApprovalMysqlTest {
             "spring.datasource.username=" + username,
             "spring.datasource.password=" + password,
             "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
+            "astra.jwt.secret=" + java.util.UUID.randomUUID(),
             "astra.llm.key-secret=test-only-llm-key-secret",
             "astra.agent.approval-ttl-minutes=10",
             "astra.agent.run-timeout-seconds=120")
@@ -248,6 +249,80 @@ class ProductionApprovalMysqlTest {
       assertThat(f.tracePayload(id, "run_finished", "errorCode")).isEqualTo(run.errorCode());
       assertThat(f.tracePayload(id, "run_finished", "status")).isEqualTo("FAILED");
       assertThat(f.auditCount(AuditAction.AGENT_RUN_FINISHED, "FAILED")).isEqualTo(1);
+    });
+  }
+
+  @Test
+  void rangeReaderRequiresStableCoreAndSummarizesC005WhenAvailable() {
+    runner().run(context -> {
+      Fixture f = new Fixture(context);
+      if (java.util.Arrays.stream(MessageQuery.class.getMethods())
+          .noneMatch(m -> m.getName().equals("visiblePage"))) {
+        long run = f.startRun("summarize_conversation", "{\"conversationId\":4,\"range\":\"ALL\"}");
+        assertThat(f.runStatus(run)).isEqualTo("FAILED");
+        assertThat(f.llm.requestCount()).isOne();
+        assertThat(f.tracePayload(run, "tool_result", "coverage")).contains("PARTIAL");
+        return;
+      }
+      f.clearAll();
+      var seed = Path.of("../../database/02_seed_sample.sql").toAbsolutePath().normalize();
+      mysql.copyFileToContainer(MountableFile.forHostPath(seed), "/tmp/astra-c005.sql");
+      var loaded = mysql.execInContainer("sh", "-c",
+          "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysql --default-character-set=utf8mb4 -uroot astra "
+              + "< /tmp/astra-c005.sql");
+      assertThat(loaded.getExitCode()).as(loaded.getStderr()).isZero();
+      f.configureModel();
+      var actor = f.actor(2);
+      var session = f.chatService.createSession(actor, "C005", List.of(), "c005");
+      var expected = new LinkedHashMap<Long, String>();
+      f.jdbc.query("SELECT id, content FROM chat_message WHERE conversation_id=5 "
+          + "AND sent_at >= '2026-11-01' AND sent_at < '2026-12-01' ORDER BY sent_at,id",
+          (org.springframework.jdbc.core.RowCallbackHandler) row -> {
+            expected.put(row.getLong("id"), row.getString("content"));
+          });
+      assertThat(expected).hasSize(1500);
+      var actual = new LinkedHashMap<Long, String>();
+      var batches = new LinkedHashMap<String, List<String>>();
+      var mapper = context.getBean(ObjectMapper.class);
+      f.llm.enqueueToolCall("range", "summarize_conversation", """
+          {"conversationId":5,"range":"DATE_RANGE","fromDate":"2026-11-01","toDate":"2026-11-30"}
+          """);
+      f.llm.onRequest = req -> {
+        if (!req.tools().isEmpty()) {
+          if (!batches.isEmpty()) f.llm.enqueueText("已汇总");
+          return;
+        }
+        var data = AgentJson.read(mapper, req.messages().get(1).content(),
+            com.fasterxml.jackson.databind.JsonNode.class);
+        String key = data.path("batch").asText();
+        List<String> children = new ArrayList<>();
+        long source = 0;
+        for (var item : data.path("items")) {
+          if (item.has("id")) {
+            source = item.path("id").asLong();
+            actual.merge(source, item.path("content").asText(), String::concat);
+          } else {
+            children.add(item.path("batch").asText());
+            source = item.path("sourceIds").path(0).asLong();
+          }
+        }
+        assertThat(batches.put(key, children)).isNull();
+        f.llm.enqueueText(AgentJson.write(mapper, Map.of("summary", key, "sourceIds", List.of(source))));
+      };
+      var created = f.chatService.createRun(actor, session.id(), "总结十一月",
+          List.of(new com.astra.agent.session.AgentContextRef(
+              com.astra.agent.session.AgentContextRefType.CONVERSATION, 5)), null, "c005");
+      long id = created.runId();
+      assertThat(f.runStatus(id)).isEqualTo("SUCCEEDED");
+      assertThat(actual).containsExactlyEntriesOf(expected);
+      assertThat(actual.keySet()).startsWith(161L).endsWith(9945L);
+      var children = batches.values().stream().flatMap(List::stream).toList();
+      assertThat(children).doesNotHaveDuplicates().containsExactlyInAnyOrderElementsOf(
+          batches.keySet().stream().limit(batches.size() - 1L).toList());
+      assertThat(f.tracePayload(id, "tool_result", "coverage")).contains("COMPLETE", "1500");
+      long maps = batches.values().stream().filter(List::isEmpty).count();
+      System.out.printf("Core C005: %d unique 161..9945; MAP=%d REDUCE=%d edges=%d%n",
+          actual.size(), maps, batches.size() - maps, children.size());
     });
   }
 
@@ -1085,6 +1160,7 @@ class ProductionApprovalMysqlTest {
 
   /** Stub LLM used only in the test context; production business beans are real. */
   static final class StubLlm implements LlmClient {
+    private java.util.function.Consumer<LlmRequest> onRequest = request -> {};
     private final Deque<Step> steps = new ArrayDeque<>();
     private final List<LlmRequest> requests = new ArrayList<>();
 
@@ -1118,6 +1194,7 @@ class ProductionApprovalMysqlTest {
     @Override
     public synchronized LlmStream stream(LlmConnection connection, LlmRequest request) {
       requests.add(request);
+      onRequest.accept(request);
       Step selected = steps.isEmpty()
           ? new Step(List.of(new LlmStreamEvent.Completed("stop"))) : steps.poll();
       Iterator<LlmStreamEvent> iterator = selected.events().iterator();

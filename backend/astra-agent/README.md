@@ -34,6 +34,12 @@ mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify
 - 范围读取依赖 #54 的 `MessageQuery.visiblePage`。旧 Core 缺少该方法时停止并标记部分覆盖，不回退到最近 N 条。指定消息继续使用 `findVisible`。
 - `query_workbench` 等待 #52 的公开签名和 #56 可见性联调。当前 `QueryWorkbenchTool.Query` 仅有测试替身，生产缺少适配器时返回查询不可用。可信引用来自服务端 `tool_result.refs`，任务引用必须带可见父事件。
 
+`ProductionApprovalMysqlTest.rangeReaderRequiresStableCoreAndSummarizesC005WhenAvailable` 在旧 Core 上断言范围查询安全失败。在包含 #54 的版本上，测试会在隔离 MySQL 中导入 `database/02_seed_sample.sql`，以 U002 读取 C005 的 2026 年 11 月消息，核对每条实际送入 Stub 的完整正文、顺序、来源、归并关系及持久化覆盖结果。可在 `backend` 目录单独运行：
+
+```powershell
+mvn -B -pl astra-agent -am "-Dtest=ProductionApprovalMysqlTest#rangeReaderRequiresStableCoreAndSummarizesC005WhenAvailable" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dastra.containers=true" "-Dapi.version=1.43" test
+```
+
 ## 连续失败的终止条件
 
 同一轮连续执行期间，工具名、规范化参数和失败原因连续三次相同即停止。按调用计数，同一步的多次调用也依次计入。参数比较忽略对象键顺序、可空字段的 null、字符串两端空白和等值数字的表示差异。对同一会话的 messageIds 整批不可访问，改变猜测 ID、批量大小或查询选项均不算进展。成功（含空窗口和正常分批读取）、不同失败及审批挂起都会中断原计数。总步数仍受 maxSteps 限制。
