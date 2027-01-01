@@ -30,7 +30,9 @@ public interface WorkbenchQueryService {
   /** Counts after visibility, keyword and quickFilter, before category and pagination. */
   record Counts(int mine, int other, int all, int pending) {}
 
-  /** Type-scoped page; total and counts are computed after all filters except category/page. */
+  /**
+   * Type-scoped page; items and total are after the category filter, while counts are before it.
+   */
   record Page(List<Fact> items, int page, int pageSize, long total, Counts counts) {
     public Page {
       items = items == null ? List.of() : List.copyOf(items);
