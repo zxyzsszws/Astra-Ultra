@@ -12,13 +12,18 @@ const chat = new Map<string, unknown>()
 const replies = new Map<string, unknown>()
 provide('messageDrafts', chat)
 provide('replyDrafts', replies)
+const quotes = ref<Record<string, components['schemas']['Message'] | null>>({})
+provide('messageQuotes', quotes)
 const unsubscribe = onScopeRemoved(prefix => {
+  for (const key of Object.keys(quotes.value)) {
+    const [, id] = key.split(':')
+    if (prefix === 'chat:' || prefix === 'chat:' + id + ':') delete quotes.value[key]
+  }
   for (const drafts of [chat, replies]) {
     for (const key of drafts.keys()) if (key.startsWith(prefix)) drafts.delete(key)
   }
 })
 onBeforeUnmount(unsubscribe)
-provide('messageQuotes', ref<Record<string, components['schemas']['Message'] | null>>({}))
 </script>
 <template>
   <div v-if="user.role === 'ADMIN'" class="shell">

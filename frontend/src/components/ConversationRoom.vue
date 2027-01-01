@@ -18,7 +18,7 @@ const props = defineProps<{
   id: number
   summary?: S['ConversationSummary']
   backQuery: Record<string, string | number>
-    backPath?: string
+  backPath?: string
   anchorId?: number
   embedded?: boolean
   question?: Pick<S['Question'], 'id' | 'code'>
@@ -27,6 +27,8 @@ const emit = defineEmits<{
   updated: []
   sent: [message: S['Message']]
   forbidden: []
+  revoked: [id: number]
+  authorized: [id: number]
   answered: []
 }>()
 const auth = useAuth()
@@ -53,7 +55,7 @@ const restricted = ref(false)
 const sending = computed(() => !!composer.value?.sending)
 defineExpose({ sending, revalidate: load })
 const readMode = computed(() => props.embedded && !replying.value)
-const readOnly = computed(() => conversation.value?.canSend === false)
+const readOnly = computed(() => conversation.value?.canSend !== true || props.summary?.canSend === false)
 const anchor = computed(() => (props.anchorId ? history.value?.find(props.anchorId) : undefined))
 const anchorReturnLabel = computed(() => {
   if (props.backPath?.startsWith('/work/event/')) return '返回事件'
@@ -101,12 +103,13 @@ function deny(scope: 'stream' | 'conversation') {
   for (const key of Object.keys(quotes.value)) {
     if (key.startsWith(prefix)) delete quotes.value[key]
   }
-  dropPrefix(scope === 'stream' ? 'chat:' : `chat:${props.id}:`)
+  if (props.embedded) dropPrefix(scope === 'stream' ? 'chat:' : `chat:${props.id}:`)
   replying.value = false
   info.value = false
   profile.value = undefined
   failure.value = '当前账号无权查看此会话。'
   if (scope === 'stream') emit('forbidden')
+  else emit('revoked', props.id)
 }
 
 async function load() {
@@ -123,7 +126,10 @@ async function load() {
   profile.value = undefined
   try {
     const data = await conversationDetail(token, props.id, signal)
-    if (!signal.aborted && auth.token === token) conversation.value = data
+    if (!signal.aborted && auth.token === token) {
+      conversation.value = data
+      emit('authorized', data.id)
+    }
   } catch (error) {
     if (signal.aborted || token !== auth.token) return
     const status = error instanceof ApiError ? error.status : 0
@@ -206,7 +212,7 @@ onBeforeUnmount(() => {
       </template>
       <h2 v-else>会话</h2>
     </header>
-    <div v-if="!embedded && anchorId" class="anchor-banner" role="status">
+    <div v-if="!embedded && anchorId && conversation" class="anchor-banner" role="status">
       <span>已定位引用的原消息</span>
       <span aria-hidden="true">·</span>
       <RouterLink :to="backPath || { path: '/messages', query: backQuery }">{{ anchorReturnLabel }}</RouterLink>
@@ -226,7 +232,7 @@ onBeforeUnmount(() => {
         ref="history"
         :conversation-id="id"
         :anchor-id="anchorId"
-        :read-mode="readMode"
+        :read-mode="readMode || readOnly"
         :embedded="embedded"
         @quote="quotes[quoteKey] = $event"
         @profile="profile = $event"

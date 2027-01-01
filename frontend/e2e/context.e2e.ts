@@ -50,6 +50,7 @@ async function setup(page:Page,width:number,single=false) {
   await page.setViewportSize({width,height:900})
   await page.addInitScript(()=>sessionStorage.setItem('astra.session.token','synthetic'))
   const writes:S['CreateAgentRunRequest'][]=[]
+  const replyBodies:S['WorkbenchReplyRequest'][]=[]
   const batches:string[]=[]
   let revoked=false
   const errors:string[]=[]
@@ -77,6 +78,15 @@ async function setup(page:Page,width:number,single=false) {
       return ok(revoked?[]:single?[primary]:[primary,secondary])
     }
     if(path==='/workbench/items/event/11') return ok(detail)
+    if(path==='/workbench/replies'){
+      const body=req.postDataJSON() as S['WorkbenchReplyRequest']
+      replyBodies.push(body)
+      return ok({
+        deduplicated:false,
+        message:{...anchor,id:805,code:'M000805',senderId:user.id,senderName:user.name,content:body.content},
+        question:body.questionId===9 ? {id:9,code:'Q0009',title:'更换后什么时候恢复运行？',status:'REPLIED',eventId:11} : undefined,
+      } satisfies S['WorkbenchReplyResult'])
+    }
     if(path==='/messages/803') return ok({conversation:room,anchor,before:[before],after:[after]} satisfies S['MessageContext'])
     if(path==='/conversations/4') return ok({...room,members,visibleMessageCount:3})
     if(path==='/conversations/4/messages') return ok({items:[before,anchor,after],hasMore:false})
@@ -97,7 +107,7 @@ async function setup(page:Page,width:number,single=false) {
   const panel=page.locator('[data-agent-panel]')
   const editor=panel.getByLabel('向 Agent 提问')
   await expect(editor).toBeEnabled()
-  return {panel,editor,writes,batches,errors,revoke:()=>{revoked=true}}
+  return {panel,editor,writes,replyBodies,batches,errors,revoke:()=>{revoked=true}}
 }
 async function snap(page:Page,name:string) {
   if(process.env.ASTRA_EVIDENCE_DIR) await page.screenshot({path:process.env.ASTRA_EVIDENCE_DIR+'/'+name+'-'+page.viewportSize()!.width+'.png',animations:'disabled'})
@@ -190,7 +200,7 @@ test('summary asks for a range and a selection, reports incomplete coverage with
 
 for(const width of [1440,1024,390]){
   test('overview to original message and back to inline reply '+width,async({page})=>{
-    const {panel,editor,writes,errors}=await setup(page,width,true)
+    const {panel,editor,writes,replyBodies,errors}=await setup(page,width,true)
     await editor.fill('三号线接线盒的事进展怎么样？')
     await editor.press('Enter')
     await panel.getByText('在右侧打开事件').click()
@@ -210,12 +220,77 @@ for(const width of [1440,1024,390]){
     const last=page.locator('[data-question-id="9"]')
     await last.locator('.question-head').click()
     await last.locator('.reply-open').click()
-    await last.getByLabel('回复内容').fill('预计 15:00 前更换，复测通过后再确认恢复时间。')
+    const replyEditor=last.getByLabel('回复内容')
+    const replyButton=last.getByRole('button',{name:'发送回复',exact:true})
+    await expect(last.locator('select[aria-label="回复到"]')).toHaveValue('')
+    await expect(last.getByText('请手动选择回复会话。')).toBeVisible()
+    await replyEditor.fill('预计 15:00 前更换，复测通过后再确认恢复时间。')
+    await expect(replyButton).toBeDisabled()
+    await replyButton.evaluate((element) => (element as HTMLButtonElement).click())
+    await replyEditor.press('Control+Enter')
+    expect(replyBodies).toEqual([])
+    await snap(page,'reply-no-source-before-select')
+    await last.locator('select[aria-label="回复到"]').selectOption('4')
+    await expect(replyEditor).toHaveValue('预计 15:00 前更换，复测通过后再确认恢复时间。')
+    await expect(replyButton).toBeEnabled()
+    await replyButton.click()
+    await expect.poll(()=>replyBodies.length).toBe(1)
+    expect(replyBodies[0]).toEqual({targetConversationId:4,questionId:9,content:'预计 15:00 前更换，复测通过后再确认恢复时间。'})
     await expect(last).toContainText('设备保障群')
     await expect(page.getByRole('tab',{name:/三号线/})).toHaveCount(1)
     await snap(page,'06-reply')
     expect(writes[0].contextRefs).toEqual([])
     await expect(panel.locator('.composer-chips')).toHaveCount(0)
     expect(errors).toEqual([])
+  })
+}
+
+for (const scenario of [
+  { name: 'no source', ids: [], other: 4, permission: true, preselect: false },
+  { name: 'different groups', ids: [803, 804], other: 5, permission: true, preselect: false },
+  { name: 'read-only source', ids: [803], other: 4, permission: false, preselect: false },
+  { name: 'unknown permission', ids: [803], other: 4, permission: undefined, preselect: false },
+  { name: 'unresolved source', ids: [803, 805], other: 4, permission: true, preselect: false },
+  { name: 'single writable source', ids: [803], other: 4, permission: true, preselect: true },
+  { name: 'same group twice', ids: [803, 804], other: 4, permission: true, preselect: true },
+]) {
+  test('Q0009 reply destination with group 5 listed first: ' + scenario.name, async ({ page }) => {
+    const { replyBodies } = await setup(page, 1440)
+    const groups = [
+      { ...room, id: 5, name: '日常协调群', code: 'C005' },
+      { ...room, canSend: scenario.permission },
+    ]
+    await page.route('**/api/conversations?*', route => route.fulfill({ json: {
+      code: 'OK', message: '', requestId: 'synthetic', data: { items: groups, total: 2, page: 1, pageSize: 100 },
+    } }))
+    await page.route('**/api/workbench/items/event/11', route => route.fulfill({ json: {
+      code: 'OK', message: '', requestId: 'synthetic', data: {
+        ...detail,
+        sources: [...detail.sources, { id: 804, code: after.code, conversationId: scenario.other }],
+        questions: [{ ...detail.questions[2], sourceMessageIds: scenario.ids }],
+      },
+    } }))
+    await page.goto('/work/event/11')
+    const question = page.locator('[data-question-id="9"]')
+    await question.locator('.reply-open').click()
+    const target = question.getByLabel('回复到', { exact: true })
+    const send = question.getByRole('button', { name: '发送回复', exact: true })
+    const editor = question.getByLabel('回复内容')
+    await expect(target.locator('option[value="5"]')).toHaveCount(1)
+    await expect(target).toHaveValue(scenario.preselect ? '4' : '')
+    await editor.fill('复测完成后确认恢复时间')
+    if (!scenario.preselect) {
+      await expect(send).toBeDisabled()
+      await send.evaluate(button => (button as HTMLButtonElement).click())
+      await editor.press('Control+Enter')
+      await expect(question.getByRole('alert')).toHaveCount(1)
+      if (scenario.name === 'different groups') await snap(page, 'reply-cross-group')
+      expect(replyBodies).toHaveLength(0)
+      await target.selectOption('5')
+    }
+    await send.click()
+    await expect.poll(() => replyBodies).toEqual([{
+      questionId: 9, targetConversationId: scenario.preselect ? 4 : 5, content: '复测完成后确认恢复时间',
+    }])
   })
 }

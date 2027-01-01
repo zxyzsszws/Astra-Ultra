@@ -81,6 +81,7 @@ async function mountView(path: string) {
       stubs: {
         AppIcon: { template: '<span />' },
         ConversationRoom: {
+          name: 'ConversationRoom',
           props: ['id', 'summary', 'anchorId', 'backQuery', 'backPath'],
           template: '<div data-room :data-id="id" :data-anchor="anchorId" :data-back="backPath"><span>{{ id }}</span></div>',
         },
@@ -93,6 +94,7 @@ async function mountView(path: string) {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  mocks.startChatStream.mockReturnValue({ close: vi.fn(), done: Promise.resolve() })
   mocks.conversations.mockResolvedValue({ page: 1, pageSize: 20, total: 1, items: [summary] })
   mocks.getMessageContext.mockResolvedValue({ conversation: summary, anchor, before: [], after: [] })
 })
@@ -125,4 +127,53 @@ it('rejects an unsafe source return path while keeping the message deep link usa
   const room = view.find('[data-room]')
   expect(room.exists()).toBe(true)
   expect(room.attributes('data-back')).toBeUndefined()
+})
+
+it('invalidates an in-flight list and its count callbacks when the selected conversation is revoked', async () => {
+  let finish!: (data: unknown) => void
+  mocks.conversations.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const { view } = await mountView('/messages?cid=4')
+  const staleSignal = mocks.conversations.mock.calls[0][2] as AbortSignal
+  const other = { ...summary, id: 5, name: '授权会话' }
+  mocks.conversations.mockResolvedValue({ page: 1, pageSize: 20, total: 1, items: [other] })
+  view.getComponent({ name: 'ConversationRoom' }).vm.$emit('revoked', 4)
+  await flushPromises()
+  finish({ page: 1, pageSize: 20, total: 2, items: [summary, other] })
+  await flushPromises()
+  expect(staleSignal.aborted).toBe(true)
+  expect(view.text()).not.toContain(summary.name)
+  expect(view.text()).toContain('1 个会话')
+  expect(view.text()).toContain(other.name)
+  expect(view.find('[data-room]').exists()).toBe(false)
+  view.unmount()
+})
+
+it('ignores stale filter counts and never reloads a denied anchor during list revalidation', async () => {
+  let finish!: (data: unknown) => void
+  const delayed = new Promise(resolve => { finish = resolve })
+  mocks.conversations.mockResolvedValueOnce({ page: 1, pageSize: 20, total: 1, items: [summary] })
+    .mockReturnValueOnce(delayed)
+  const { view } = await mountView('/messages?messageId=803')
+  mocks.conversations.mockResolvedValue({ page: 1, pageSize: 20, total: 0, items: [] })
+  view.getComponent({ name: 'ConversationRoom' }).vm.$emit('revoked', 4)
+  await flushPromises()
+  finish({ page: 1, pageSize: 1, total: 99, items: [summary] })
+  await flushPromises()
+  expect(view.text()).not.toContain('99')
+  expect(view.text()).not.toContain(summary.name)
+  expect(view.find('[data-room]').exists()).toBe(false)
+  expect(mocks.getMessageContext).toHaveBeenCalledTimes(1)
+  view.unmount()
+})
+
+it('filters a revoked row from a stale recheck without replacing another open conversation', async () => {
+  const other = { ...summary, id: 5, name: '授权会话' }
+  mocks.conversations.mockResolvedValue({ page: 1, pageSize: 20, total: 2, items: [summary, other] })
+  const { view } = await mountView('/messages?cid=5')
+  view.getComponent({ name: 'ConversationRoom' }).vm.$emit('revoked', 4)
+  await flushPromises()
+  expect(view.text()).not.toContain(summary.name)
+  expect(view.text()).toContain('1 个会话')
+  expect(view.get('[data-room]').attributes('data-id')).toBe('5')
+  view.unmount()
 })

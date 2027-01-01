@@ -106,6 +106,7 @@ test('detail tabs, multi-match expansion, source location, ordinary reply and re
         questionStatus = 'REPLIED'
         return ok({ deduplicated: false, message: { ...source, id: 805, code: 'MA000805', senderId: user.id, senderName: user.name, content: body.content, sentAt: at }, question: { id: 7, code: 'Q-007', title: '确认施工窗口', status: questionStatus, eventId: 11 } } satisfies S['WorkbenchReplyResult'])
       }
+      expect(body).not.toHaveProperty('questionId')
       ordinaryMessages.push(body.content)
       return ok({ deduplicated: false, message: { ...source, id: 806, code: 'MA000806', senderId: user.id, senderName: user.name, content: body.content, sentAt: at } } satisfies S['WorkbenchReplyResult'])
     }
@@ -149,8 +150,18 @@ test('detail tabs, multi-match expansion, source location, ordinary reply and re
 
   await page.getByRole('button', { name: '关闭就地回复' }).click()
   await page.getByRole('button', { name: '发送普通消息' }).click()
+  const ordinaryTarget = page.locator('select[aria-label="回复到"]')
+  const ordinaryButton = page.getByRole('button', { name: '发送回复' })
+  await expect(ordinaryTarget).toHaveValue('')
   await editor.fill('这是普通消息。')
-  await page.getByRole('button', { name: '发送回复' }).click()
+  await expect(ordinaryButton).toBeDisabled()
+  await ordinaryButton.evaluate((element) => (element as HTMLButtonElement).click())
+  await editor.press('Control+Enter')
+  expect(ordinaryMessages).toEqual([])
+  await ordinaryTarget.selectOption('4')
+  await editor.fill('这是普通消息。')
+  await expect(ordinaryButton).toBeEnabled()
+  await ordinaryButton.click()
   await expect(page.getByText(/已发送到/)).toBeVisible()
   expect(ordinaryMessages).toEqual(['这是普通消息。'])
   expect(errors).toEqual([])

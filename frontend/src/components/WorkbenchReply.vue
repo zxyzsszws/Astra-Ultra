@@ -66,6 +66,7 @@ const sentTarget = ref<{ conversationId: number; messageId: number; questionId?:
 const sending = ref(false)
 const textarea = ref<HTMLTextAreaElement>()
 const activeDraftKey = ref('')
+let carryContentOnTargetChange: string | undefined
 let disposed = false
 let conversationController: AbortController | undefined
 let successTimer: number | undefined
@@ -81,10 +82,31 @@ function questionFor(id: number | undefined): Schemas['Question'] | undefined {
 
 function sourceConversationId(question: Schemas['Question'] | undefined): number | undefined {
   if (!question) return undefined
-  const sourceIds = new Set(question.sourceMessageIds)
-  const source = props.detail.sources.find((item) => sourceIds.has(item.id))
-  if (source) return source.conversationId
-  return props.detail.evidence.find((item) => sourceIds.has(item.messageId))?.conversationId
+  const rawSourceIds = question.sourceMessageIds as unknown
+  if (!Array.isArray(rawSourceIds) || rawSourceIds.length === 0) return undefined
+
+  const sourceIds = new Set<number>()
+  for (const sourceId of rawSourceIds) {
+    if (!Number.isSafeInteger(sourceId) || sourceId <= 0) return undefined
+    sourceIds.add(sourceId)
+  }
+
+  // Resolve only the question's explicit source-message references. Evidence is
+  // intentionally not a fallback: an event can contain evidence from another
+  // conversation, and that must never become an implicit reply destination.
+  const sourceConversations = new Map<number, number | undefined>()
+  for (const source of props.detail.sources ?? []) {
+    if (!sourceIds.has(source.id)) continue
+    const conversationId =
+      Number.isSafeInteger(source.conversationId) && source.conversationId > 0 ? source.conversationId : undefined
+    if (sourceConversations.has(source.id) && sourceConversations.get(source.id) !== conversationId) return undefined
+    sourceConversations.set(source.id, conversationId)
+  }
+  if (sourceConversations.size !== sourceIds.size) return undefined
+
+  const conversations = new Set(sourceConversations.values())
+  if (conversations.size !== 1 || conversations.has(undefined)) return undefined
+  return conversations.values().next().value as number
 }
 
 function conversationById(id: number | undefined): ConversationSummary | undefined {
@@ -252,21 +274,20 @@ function clearSuccess() {
 }
 
 function rememberDefaultConversation() {
-  if (!conversations.value.length) {
-    targetConversationId.value = undefined
+  if (conversationById(targetConversationId.value)) return
+
+  targetConversationId.value = undefined
+  const question = selectedQuestion.value
+  const sourceId = sourceConversationId(question)
+  if (sourceId !== undefined && conversationById(sourceId)) {
+    targetConversationId.value = sourceId
+    questionNotice.value = ''
     return
   }
 
-  if (conversationById(targetConversationId.value)) return
-  const questionConversation = sourceConversationId(selectedQuestion.value)
-  const evidenceConversation = props.detail.evidence.find(
-    (evidence) => evidence.useType === 'NORMAL',
-  )?.conversationId
-  const preferred = [questionConversation, evidenceConversation, conversations.value[0].id].find(
-    (id) => id !== undefined && conversationById(id) !== undefined,
-  )
-  targetConversationId.value = preferred
-  if (questionConversation !== undefined && conversationById(questionConversation)) questionNotice.value = ''
+  questionNotice.value = question
+    ? '未能确定可发送的唯一来源会话，请手动选择回复会话。'
+    : '请手动选择回复会话。'
 }
 
 async function loadConversations(token: string) {
@@ -336,18 +357,23 @@ function readableFailure(error: unknown): string {
 }
 
 function setQuestion(next: number | undefined, notify: boolean) {
+  const previousQuestionId = selectedQuestionId.value
   const question = questionFor(next)
   selectedQuestionId.value = question ? question.id : undefined
   if (notify) emit('select', selectedQuestionId.value)
   questionNotice.value = ''
-  if (!question) return
+  if (previousQuestionId !== selectedQuestionId.value) targetConversationId.value = undefined
+  if (!question) {
+    rememberDefaultConversation()
+    return
+  }
 
   const sourceId = sourceConversationId(question)
-  if (sourceId === undefined) return
-  if (conversationById(sourceId)) {
+  if (sourceId !== undefined && conversationById(sourceId)) {
     targetConversationId.value = sourceId
   } else {
-    questionNotice.value = '该问题的来源会话你当前不可发送，可选择其他可写会话回复。'
+    targetConversationId.value = undefined
+    questionNotice.value = '未能确定可发送的唯一来源会话，请手动选择回复会话。'
   }
 }
 
@@ -359,7 +385,12 @@ function onQuestionChange(event: Event) {
 
 function onConversationChange(event: Event) {
   const raw = (event.target as HTMLSelectElement).value
-  targetConversationId.value = raw && Number.isSafeInteger(Number(raw)) ? Number(raw) : undefined
+  const next = raw && Number.isSafeInteger(Number(raw)) ? Number(raw) : undefined
+  if (next !== targetConversationId.value) {
+    carryContentOnTargetChange =
+      targetConversationId.value === undefined && next !== undefined && content.value.length > 0 ? content.value : undefined
+  }
+  targetConversationId.value = next
   questionNotice.value = ''
 }
 
@@ -413,7 +444,7 @@ async function submit() {
   const target = targetConversationId.value
   const trimmed = content.value.trim()
   if (target === undefined || !conversationById(target)) {
-    validationMessage.value = '请选择回复会话。'
+    if (!questionNotice.value) validationMessage.value = '请选择回复会话。'
     return
   }
   if (!trimmed) {
@@ -497,9 +528,16 @@ watch(
   ],
   () => {
     const previousCitedMessageIds = [...citedMessageIds.value]
+    const nextDraft = getDraft(draftKey())
+    const carriedContent = carryContentOnTargetChange
+    carryContentOnTargetChange = undefined
     clearSuccess()
     if (activeDraftKey.value) persistDraft(activeDraftKey.value)
     restoreDraft()
+    if (carriedContent !== undefined && !nextDraft) {
+      content.value = carriedContent
+      citedMessageIds.value = []
+    }
     const validIds = new Set(citationCandidates.value.map((evidence) => evidence.messageId))
     citedMessageIds.value = citedMessageIds.value.filter((id) => validIds.has(id))
     const removed = previousCitedMessageIds.filter((id) => !validIds.has(id)).length

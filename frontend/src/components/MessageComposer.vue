@@ -52,6 +52,7 @@ const errorMessage = ref('')
 const validationMessage = ref('')
 const sending = ref(false)
 const drafts = inject<Map<string, DraftState>>('messageDrafts', new Map<string, DraftState>())
+const revokeChatRoom = inject<((id: number) => void) | undefined>('revokeChatRoom', undefined)
 let disposed = false
 onBeforeUnmount(() => {
   disposed = true
@@ -64,6 +65,7 @@ const draftKey = computed(() =>
     props.questionId ?? 'ordinary',
   ].join(':'),
 )
+const writable = computed(() => !props.readonly && props.conversation.canSend === true)
 const canMention = computed(() => !props.questionId && props.conversation.type === 'GROUP')
 const candidates = computed(() => {
   const query = mentionQuery.value.trim().toLocaleLowerCase()
@@ -269,7 +271,7 @@ function messageFingerprint(payload: SendMessageRequest): string {
 
 async function submit() {
   validationMessage.value = ''
-  if (sending.value || props.readonly) return
+  if (sending.value || !writable.value) return
   if (props.quote && props.quote.conversationId !== props.conversation.id) {
     validationMessage.value = '引用消息不属于当前会话，请取消引用后重试。'
     return
@@ -296,6 +298,7 @@ async function submit() {
   }
   const scope = draftKey.value
   const token = auth.token
+  const conversationId = props.conversation.id
   const delivery = startDelivery(
     drafts,
     scope,
@@ -335,14 +338,15 @@ async function submit() {
     mentionedUserIds.value = []
     if (props.quote?.id === payload.replyToMessageId) emit('clearQuote')
   } catch (error) {
-    if (!active() || !delivery.current()) return
+    if (auth.token !== token || !delivery.current()) return
     // Core hides a non-member's conversation behind NOT_FOUND. A workbench
     // reply may instead refer to a missing question, so it is not conclusive.
     if (!questionId && error instanceof ApiError && [403, 404].includes(error.status)) {
-      emit('forbidden')
+      if (active()) emit('forbidden')
+      else revokeChatRoom?.(conversationId)
       return
     }
-    errorMessage.value = readableFailure(error)
+    if (active()) errorMessage.value = readableFailure(error)
   } finally {
     sending.value = false
   }
@@ -352,20 +356,20 @@ defineExpose({ focus: () => textarea.value?.focus(), sending })
 
 <template>
   <section class="message-composer" :class="{ embedded }" :aria-busy="sending">
-    <div v-if="quote" class="quote-bar">
+    <div v-if="quote && writable" class="quote-bar">
       <span>回复 {{ quote.senderName }}：{{ quote.content.slice(0, 40) }}</span>
       <button type="button" aria-label="取消引用" title="取消引用" :disabled="sending" @click="removeQuote">
         ×
       </button>
     </div>
 
-    <div v-if="errorMessage" class="composer-error" role="alert">
+    <div v-if="errorMessage && writable" class="composer-error" role="alert">
       <span>{{ errorMessage }}</span>
       <button type="button" @click="submit" :disabled="sending">重试</button>
     </div>
     <p v-if="validationMessage" class="composer-validation" role="alert">{{ validationMessage }}</p>
 
-    <div v-if="readonly" class="readonly-bar" role="status">🔒 当前为只读状态，不能在该会话发送消息。</div>
+    <div v-if="!writable" class="readonly-bar" role="status">🔒 当前为只读状态，不能在该会话发送消息。</div>
     <div v-else class="composer-row">
       <div class="textarea-wrap">
         <textarea

@@ -46,6 +46,7 @@ const item = {
   hasMention: false,
 } satisfies components['schemas']['ConversationSummary']
 const detail = {
+  canSend: true,
   id: 4,
   type: 'GROUP',
   code: 'C004',

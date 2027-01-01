@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { api, ApiError, type ConversationPage, type ListConversationsQuery } from '../api/client'
@@ -66,6 +66,15 @@ const failure = ref('')
 const anchorFailure = ref('')
 const busy = ref(false)
 const selectedId = ref<number>()
+const deniedRoom = ref<number>()
+// The list may lag a membership change. Only an authorized detail can lift a denial.
+const revoked = new Set<number>()
+function visiblePage(data: ConversationPage): ConversationPage {
+  if (!revoked.size) return data
+  const items = data.items.filter(row => !revoked.has(row.id))
+  return { ...data, items, total: Math.max(0, data.total - (data.items.length - items.length)) }
+}
+let disposed = false
 const anchorSummary = ref<ConversationPage['items'][number]>()
 const anchorConversationId = ref<number>()
 const selectedSummary = computed(
@@ -74,7 +83,7 @@ const selectedSummary = computed(
 )
 const room = ref<InstanceType<typeof ConversationRoom>>()
 function select() {
-  if (failure.value) return
+  if (failure.value || deniedRoom.value) return
   if (anchorMessageId.value !== undefined && route.query.cid == null) {
     selectedId.value = anchorFailure.value ? undefined : anchorConversationId.value
     return
@@ -90,7 +99,6 @@ function select() {
 }
 watch([() => route.query.cid, anchorMessageId, anchorFailure, anchorConversationId], select)
 let request: AbortController | undefined
-let anchorRequest: AbortController | undefined
 let debounce: ReturnType<typeof setTimeout> | undefined
 function apply(key: Filter) {
   clearTimeout(debounce)
@@ -111,6 +119,7 @@ async function load(silent = false) {
   const token = auth.token
   if (!silent) {
     busy.value = true
+    deniedRoom.value = undefined
     failure.value = ''
     result.value = undefined
     counts.value = {}
@@ -121,14 +130,12 @@ async function load(silent = false) {
   }
   const active = filter.value
   try {
-    if (anchorMessageId.value !== undefined && route.query.cid == null) {
-      anchorRequest?.abort()
-      anchorRequest = new AbortController()
+    if (!deniedRoom.value && anchorMessageId.value !== undefined && route.query.cid == null) {
       try {
         const context = await getMessageContext(token, anchorMessageId.value, { before: 0, after: 0 }, signal)
         if (signal.aborted || token !== auth.token) return
         anchorConversationId.value = context.conversation.id
-        anchorSummary.value = context.conversation
+        anchorSummary.value = revoked.has(context.conversation.id) ? undefined : context.conversation
         select()
       } catch (error) {
         if (signal.aborted || token !== auth.token) return
@@ -158,16 +165,16 @@ async function load(silent = false) {
         await router.replace({ path: '/messages', query: params(active, q.value) })
       return
     }
-    result.value = data
+    result.value = visiblePage(data)
     if (!silent || !selectedId.value) select()
-    counts.value[active] = data.total
+    counts.value[active] = result.value.total
     // 各分类只取一条，使用服务端 total，当前页无法推断其他筛选项的总数。
     for (const key of Object.keys(filters) as Filter[]) {
       if (key === active) continue
       void api
         .conversations(token, { ...params(key, q.value), page: 1, pageSize: 1 }, signal)
         .then((response) => {
-          if (!signal.aborted && auth.token === token) counts.value[key] = response.total
+          if (!signal.aborted && auth.token === token) counts.value[key] = visiblePage(response).total
         })
         .catch(() => {
           if (!signal.aborted) delete counts.value[key]
@@ -213,7 +220,33 @@ function deny() {
   counts.value = {}
   anchorFailure.value = ''
   anchorConversationId.value = undefined
+  anchorSummary.value = undefined
+  deniedRoom.value = undefined
   dropPrefix('chat:')
+}
+function revokeRoom(id: number) {
+  if (disposed) return
+  dropPrefix('chat:' + id + ':')
+  revoked.add(id)
+  // Revoke the entire request generation, including anchor lookup and filter totals.
+  request?.abort()
+  clearTimeout(refreshTimer)
+  busy.value = false
+  counts.value = {}
+  if (result.value) result.value = visiblePage(result.value)
+  if (selectedId.value === id || anchorConversationId.value === id) {
+    deniedRoom.value = id
+    selectedId.value = undefined
+    anchorSummary.value = undefined
+    anchorConversationId.value = undefined
+    anchorFailure.value = ''
+  }
+  if (!failure.value) void load(true)
+}
+// A send can finish after its originating composer has been unmounted.
+provide('revokeChatRoom', revokeRoom)
+function restoreRoom(id: number) {
+  if (revoked.delete(id)) refresh()
 }
 function refresh() {
   clearTimeout(refreshTimer)
@@ -263,7 +296,7 @@ function sent(message: components['schemas']['Message']) {
 }
 onBeforeUnmount(() => {
   request?.abort()
-  anchorRequest?.abort()
+  disposed = true
   clearTimeout(debounce)
   clearTimeout(refreshTimer)
 })
@@ -368,11 +401,17 @@ function timeLabel(value: string) {
       :back-path="fromPath"
       @updated="refresh"
       @forbidden="deny"
+      @revoked="revokeRoom"
+      @authorized="restoreRoom"
       @sent="sent"
     />
     <section v-else class="center-state">
       <AppIcon name="messages" class="state-icon" />
-      <p>{{ busy ? '正在加载会话…' : anchorFailure || '选择一个会话查看消息' }}</p>
+      <template v-if="deniedRoom">
+        <p role="alert">当前账号无权查看此会话。</p>
+        <button class="secondary" @click="load()">重试</button>
+      </template>
+      <p v-else>{{ busy ? '正在加载会话…' : anchorFailure || '选择一个会话查看消息' }}</p>
       <RouterLink v-if="route.query.cid || anchorMessageId" class="secondary" to="/messages">返回会话列表</RouterLink>
     </section>
   </div>

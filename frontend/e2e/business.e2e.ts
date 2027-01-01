@@ -77,6 +77,7 @@ function makeMessage(id: number, sender: S['UserSummary'], content: string, conv
 }
 
 const groupSummary = {
+  canSend: true,
   id: 4,
   code: 'C004',
   type: 'GROUP',
@@ -94,6 +95,7 @@ const groupSummary = {
 } satisfies S['ConversationSummary']
 
 const directSummary = {
+  canSend: true,
   id: 5,
   code: 'C005',
   type: 'DIRECT',
@@ -104,6 +106,7 @@ const directSummary = {
 } satisfies S['ConversationSummary']
 
 const groupDetail = {
+  canSend: true,
   id: groupSummary.id,
   code: groupSummary.code,
   type: groupSummary.type,
@@ -113,6 +116,7 @@ const groupDetail = {
 } satisfies S['ConversationDetail']
 
 const directDetail = {
+  canSend: true,
   id: directSummary.id,
   code: directSummary.code,
   type: directSummary.type,

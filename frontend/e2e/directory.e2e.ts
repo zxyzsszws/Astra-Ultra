@@ -40,6 +40,7 @@ const summary = {
   hasMention: false,
 } satisfies S['ConversationSummary']
 const direct = {
+  canSend: true,
   id: 61,
   code: 'C061',
   name: '',
