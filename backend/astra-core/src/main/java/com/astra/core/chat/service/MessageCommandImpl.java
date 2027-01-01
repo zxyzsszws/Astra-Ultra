@@ -39,6 +39,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * MessageCommand 生产实现（BR-13 幂等，技术方案 §3.4）：
  * 会话行锁串行发送 → 校验 → 客户端键/60 秒内容窗口查重（完整指纹相符才复用，缺失或不符 409）
  * → 新消息/提及/去重记录/会话时间/审计同一事务 → 提交后才推送 SSE。
+ * 锁后去重、引用目标与回放原消息/提及使用当前读，兼容已建立一致性读快照的外层事务。
  */
 @Service
 public class MessageCommandImpl implements MessageCommand {
@@ -95,8 +96,9 @@ public class MessageCommandImpl implements MessageCommand {
     if (conversation == null || !membership.isMember(conversationId, active.userId())) {
       throw new BusinessException(ErrorCode.NOT_FOUND, "会话不存在或不可访问");
     }
+    // 锁会话后必须使用当前读：外层事务可能已建立一致性读快照，普通 SELECT 看不到先提交者。
     if (command.replyToMessageId() != null) {
-      ChatMessage target = messages.selectById(command.replyToMessageId());
+      ChatMessage target = messages.selectByIdForShare(command.replyToMessageId());
       if (target == null || target.getConversationId() != conversationId) {
         throw new BusinessException(ErrorCode.BAD_REQUEST, "引用消息不在目标会话中");
       }
@@ -238,14 +240,13 @@ public class MessageCommandImpl implements MessageCommand {
   }
 
   private Result replay(ChatMessageDedupe row, CurrentUser active) {
-    ChatMessage original = messages.selectById(row.getMessageId());
+    ChatMessage original = messages.selectByIdForShare(row.getMessageId());
     if (original == null) {
       return null;
     }
-    Set<Long> mentionIds = mentions.selectList(
-            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ChatMessageMention>()
-                .eq(ChatMessageMention::getMessageId, original.getId()))
-        .stream().map(ChatMessageMention::getMentionedUserId).collect(java.util.stream.Collectors.toSet());
+    Set<Long> mentionIds = mentions.selectByMessageIdForShare(original.getId())
+        .stream().map(ChatMessageMention::getMentionedUserId)
+        .collect(java.util.stream.Collectors.toSet());
     MessageQuery.Message message = new MessageQuery.Message(original.getId(), original.getCode(),
         original.getConversationId(), original.getSenderId(), active.name(),
         original.getContent(), ChatTimes.toOffset(original.getSentAt()),
