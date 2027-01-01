@@ -649,7 +649,6 @@ for (const width of [1440, 1024]) {
 
     await expect(page.getByText(initial[0].content, { exact: true })).toHaveCount(1)
     await page.clock.runFor(1_000)
-    console.log('F2 reconnect runFor', { streamAttempts, cursors, path: page.url() })
     for (const message of recovered) {
       await expect(page.getByText(message.content, { exact: true })).toHaveCount(1)
     }
