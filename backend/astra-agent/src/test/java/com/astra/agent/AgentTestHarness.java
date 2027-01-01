@@ -152,6 +152,14 @@ public final class AgentTestHarness {
     modelConfigs.save(new ModelConfig(0, "https://api.example.test/v1", "stub-model",
         cipher.encrypt(API_KEY), 0.3, 2048, 55, USER_ADMIN, now, now));
     this.registry = new ToolRegistry(List.of(
+        new com.astra.agent.tool.QueryWorkbenchTool(Optional.of((actor, criteria) -> {
+          var event = workbench.analyzeEvent(actor, EVENT_ID);
+          var task = event.tasks().get(0);
+          var fact = new com.astra.agent.tool.QueryWorkbenchTool.Fact(
+              com.astra.agent.tool.ToolRefType.TASK, task.id(), task.code(), event.id(),
+              task.text(), task.status());
+          return new com.astra.agent.tool.QueryWorkbenchTool.Page(List.of(fact), 1);
+        })),
         new AnalyzeEventTool(workbench),
         new SummarizeConversationTool(core, core, clock),
         new DraftReplyTool(workbench, core, core),
@@ -163,7 +171,7 @@ public final class AgentTestHarness {
         promptBuilder, registry, llm, modelConfigService, core, core, properties, locks,
         transactions, clock, json, executor);
     this.approvedToolExecutor = new ApprovedToolExecutor(toolCalls, runs, registry, traces, core,
-        core, locks, transactions, clock);
+        core, locks, transactions, clock, approvals, skills);
     this.approvalService = new AgentApprovalService(approvals, toolCalls, runs, traces, core,
         approvedToolExecutor, core, runtime, locks, transactions, properties, clock);
     this.chatService = new AgentChatService(sessions, messages, runs, traceEvents, toolCalls,
@@ -187,8 +195,15 @@ public final class AgentTestHarness {
   }
 
   public AgentViews.RunCreated startRun(long sessionId, String content) {
-    return chatService.createRun(core.requireCurrent(), sessionId, content, List.of(), null,
+    return chatService.createRun(core.requireCurrent(), sessionId, content, null, null,
         "req_test_run");
+  }
+
+  public AgentViews.RunCreated startWithEvidence(long id, String text) {
+    return startRun(id, text, List.of(
+        new AgentContextRef(com.astra.agent.session.AgentContextRefType.EVENT, 2),
+        new AgentContextRef(com.astra.agent.session.AgentContextRefType.MESSAGE, 803),
+        new AgentContextRef(com.astra.agent.session.AgentContextRefType.MESSAGE, 804)), null);
   }
 
   public AgentViews.RunCreated startRun(long sessionId, String content,
@@ -770,6 +785,7 @@ public final class AgentTestHarness {
   // ---- In-memory repositories -------------------------------------------------------------
 
   public final class InMemorySessions implements AgentSessionRepository {
+    public void lockUserSessions(long userId) {}
     private long seq;
     private final Map<Long, AgentSession> data = new LinkedHashMap<>();
 
@@ -858,6 +874,15 @@ public final class AgentTestHarness {
   }
 
   public final class InMemoryRuns implements AgentRunRepository {
+    public Optional<AgentRun> lock(long id) { return findById(id); }
+
+    public List<AgentRun> activeRuns() {
+      return data.values().stream().filter(r -> r.status().active()).toList();
+    }
+
+    public Optional<AgentRun> active(long userId, boolean forUpdate) {
+      return activeRuns().stream().filter(r -> r.userId() == userId).findFirst();
+    }
     private long seq;
     private final Map<Long, AgentRun> data = new LinkedHashMap<>();
 
@@ -1024,8 +1049,10 @@ public final class AgentTestHarness {
     }
 
     @Override
+    public Optional<ToolApproval> lock(long id) { return findById(id); }
+
     public boolean decideIfPending(long id, ApprovalDecision decision, OffsetDateTime decidedAt,
-                                   String note) {
+                                   String note, Map<String, Object> args) {
       if (failDecideRemaining > 0) {
         failDecideRemaining--;
         return false;
@@ -1034,7 +1061,7 @@ public final class AgentTestHarness {
       if (existing == null || !existing.pending()) {
         return false;
       }
-      data.put(id, existing.decided(decision, decidedAt, note));
+      data.put(id, existing.decided(decision, decidedAt, note, args));
       return true;
     }
 

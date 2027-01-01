@@ -43,7 +43,7 @@ class AgentApprovalTest {
     h.llm.enqueueToolCall("cq-1", "create_question",
         "{\"eventId\":2,\"title\":\"空调保修\",\"questionText\":\"压缩机是否在保修期内？\","
             + "\"assigneeId\":8,\"sourceMessageIds\":[803]}");
-    return h.startRun(session.id(), "帮我创建问题单");
+    return h.startWithEvidence(session.id(), "帮我创建问题单");
   }
 
   private static AgentViews.RunCreated startTaskApproval(AgentTestHarness h,
@@ -51,7 +51,7 @@ class AgentApprovalTest {
     h.llm.enqueueToolCall("ct-1", "create_task",
         "{\"eventId\":2,\"text\":\"联系厂家更换压缩机\",\"ownerId\":8,"
             + "\"dueText\":\"2026-12-30\",\"sourceMessageIds\":[803,804]}");
-    return h.startRun(session.id(), "帮我创建任务");
+    return h.startWithEvidence(session.id(), "帮我创建任务");
   }
 
   @Test
@@ -164,7 +164,7 @@ class AgentApprovalTest {
     var toolMessage = h.llm.requests.get(1).messages().stream()
         .filter(m -> m.role() == com.astra.agent.runtime.LlmMessage.Role.TOOL).findFirst()
         .orElseThrow();
-    assertThat(toolMessage.content()).contains("工具未执行").contains("不需要了");
+    assertThat(toolMessage.content()).contains("工具未执行").doesNotContain("不需要了");
 
     // Replay same rejection is idempotent; opposite decision conflicts.
     int traceCount = h.events(created.runId()).size();
@@ -319,7 +319,11 @@ class AgentApprovalTest {
     var call = h.toolCalls.findByRunId(created.runId()).get(0);
     ToolApproval approval = h.approvals.findByToolCallId(call.id()).orElseThrow();
 
-    // Source message becomes inaccessible between proposal and confirmation.
+    // Revoke after decision, before the executor revalidates.
+    h.approvals.decideIfPending(approval.id(), ApprovalDecision.APPROVED,
+        OffsetDateTime.now(h.clock), "", call.arguments());
+    h.toolCalls.updateIfStatus(call.withStatus(ToolCallStatus.APPROVED, OffsetDateTime.now(h.clock),
+        "", null, null), ToolCallStatus.PENDING_APPROVAL);
     h.core.messages.remove(803L);
     h.llm.enqueueText("工具执行失败，未创建问题单。");
 
@@ -332,8 +336,7 @@ class AgentApprovalTest {
     assertThat(h.workbench.questionCreates).isEmpty();
     assertThat(h.toolCalls.findById(call.id()).orElseThrow().status())
         .isEqualTo(ToolCallStatus.FAILED);
-    assertThat(h.run(created.runId()).status()).isEqualTo(AgentRunStatus.SUCCEEDED);
-    assertThat(h.audits(AuditAction.AGENT_TOOL_APPROVED)).hasSize(1);
+    assertThat(h.run(created.runId()).status()).isEqualTo(AgentRunStatus.FAILED);
     assertThat(h.audits(AuditAction.AGENT_TOOL_EXECUTED)).hasSize(1);
     assertThat(h.audits(AuditAction.AGENT_TOOL_EXECUTED).get(0).entry().result())
         .isEqualTo(com.astra.core.api.AuditService.Result.FAILED);
@@ -382,7 +385,7 @@ class AgentApprovalTest {
     ToolApproval approval = h.approvals.findByToolCallId(call.id()).orElseThrow();
     // Simulate a crash after the approval decision persisted but before tool/audit/execution.
     h.approvals.decideIfPending(approval.id(), ApprovalDecision.APPROVED,
-        OffsetDateTime.now(h.clock), "");
+        OffsetDateTime.now(h.clock), "", call.arguments());
 
     assertThatThrownBy(() -> h.approvalService.reject(h.core.requireCurrent(), approval.id(),
         "反悔", "req_opposite"))
@@ -421,7 +424,7 @@ class AgentApprovalTest {
     var call = h.toolCalls.findByRunId(created.runId()).get(0);
     ToolApproval approval = h.approvals.findByToolCallId(call.id()).orElseThrow();
     OffsetDateTime now = OffsetDateTime.now(h.clock);
-    h.approvals.decideIfPending(approval.id(), ApprovalDecision.APPROVED, now, "");
+    h.approvals.decideIfPending(approval.id(), ApprovalDecision.APPROVED, now, "", call.arguments());
     h.toolCalls.updateIfStatus(call.withStatus(ToolCallStatus.APPROVED, now, "", null, null),
         ToolCallStatus.PENDING_APPROVAL);
 
@@ -693,7 +696,7 @@ class AgentApprovalTest {
     var call = h.toolCalls.findByRunId(created.runId()).get(0);
     ToolApproval approval = h.approvals.findByToolCallId(call.id()).orElseThrow();
     OffsetDateTime now = OffsetDateTime.now(h.clock);
-    h.approvals.decideIfPending(approval.id(), ApprovalDecision.APPROVED, now, "");
+    h.approvals.decideIfPending(approval.id(), ApprovalDecision.APPROVED, now, "", call.arguments());
     h.toolCalls.updateIfStatus(call.withStatus(ToolCallStatus.APPROVED, now, "", null, null),
         ToolCallStatus.PENDING_APPROVAL);
 
@@ -902,7 +905,7 @@ class AgentApprovalTest {
         "{\"eventId\":2,\"title\":\"即时确认\",\"questionText\":\"是否立即执行？\","
             + "\"assigneeId\":8,\"sourceMessageIds\":[803]}");
     h.llm.enqueueText("问题单已创建完成。");
-    AgentViews.RunCreated created = h.startRun(session.id(), "收到审批事件后立即确认");
+    AgentViews.RunCreated created = h.startWithEvidence(session.id(), "收到审批事件后立即确认");
     long runId = created.runId();
 
     AtomicInteger approvalEvents = new AtomicInteger();

@@ -56,6 +56,8 @@ class AgentApiControllerTest {
     assertGet(AgentController.class, "streamRun", "/runs/{runId}/stream");
     assertPost(AgentController.class, "cancelRun", "/runs/{runId}/cancel");
     assertPost(AgentController.class, "confirmApproval", "/approvals/{approvalId}/confirm");
+    assertGet(AgentController.class, "active", "/runs/active");
+    assertGet(AgentController.class, "pendingApproval", "/approvals/{approvalId}");
     assertPost(AgentController.class, "rejectApproval", "/approvals/{approvalId}/reject");
 
     assertGet(AgentAdminController.class, "listSkills", "/skills");
@@ -204,7 +206,7 @@ class AgentApiControllerTest {
     long approval1 = h.approvals.findByToolCallId(
         h.toolCalls.findByRunId(run1).get(0).id()).orElseThrow().id();
     h.llm.enqueueText("确认后完成");
-    var confirmed = h.controller.confirmApproval(approval1, req);
+    var confirmed = h.controller.confirmApproval(approval1, null, req);
     assertThat(confirmed.requestId()).isEqualTo("req_actions");
     assertThat(confirmed.data().approvalId()).isEqualTo(approval1);
     assertThat(confirmed.data().decision()).isEqualTo(ApprovalDecision.APPROVED);
@@ -238,7 +240,7 @@ class AgentApiControllerTest {
     var s4 = h.newSession("取消", List.of());
     h.llm.enqueueToolCall("q4", "create_task",
         "{\"eventId\":2,\"text\":\"任务\",\"sourceMessageIds\":[]}");
-    long run4 = h.startRun(s4.id(), "创建任务").runId();
+    long run4 = h.startWithEvidence(s4.id(), "创建任务").runId();
     long tool4 = h.toolCalls.findByRunId(run4).get(0).id();
     var cancelled = h.controller.cancelRun(run4, req);
     assertThat(cancelled.data().status()).isEqualTo(AgentRunStatus.CANCELLED);

@@ -20,6 +20,11 @@ public class AgentSessionRepositoryImpl implements AgentSessionRepository {
   }
 
   @Override
+  public void lockUserSessions(long userId) {
+    mapper.lockUserSessions(userId);
+  }
+
+  @Override
   public AgentSession insert(AgentSession session) {
     AgentSessionEntity entity = toEntity(session);
     mapper.insert(entity);

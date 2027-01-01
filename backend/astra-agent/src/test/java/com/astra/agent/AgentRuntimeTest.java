@@ -137,7 +137,7 @@ class AgentRuntimeTest {
         new ToolCall("call-d", "draft_reply", "{\"eventId\":2,\"purpose\":\"同步进展\"}"));
     h.llm.enqueueText("分析、总结和草稿均已完成。");
 
-    AgentViews.RunCreated created = h.startRun(session.id(), "分析事件并起草回复");
+    AgentViews.RunCreated created = h.startWithEvidence(session.id(), "分析事件并起草回复");
 
     assertThat(h.run(created.runId()).status()).isEqualTo(AgentRunStatus.SUCCEEDED);
     assertAllTraceSchemas(h, created.runId());
@@ -154,7 +154,7 @@ class AgentRuntimeTest {
     assertThat(draftData).containsEntry("sent", false);
     assertThat(String.valueOf(draftData.get("draft"))).contains("YS-1102");
 
-    // Tool results were fed back to the next model step, and only the five tools are declared.
+    // Tool results were fed back to the next model step, and only the six tools are declared.
     assertThat(h.llm.callCount()).isEqualTo(2);
     LlmRequest second = h.llm.requests.get(1);
     assertThat(second.messages()).extracting(LlmMessage::role)
@@ -164,7 +164,7 @@ class AgentRuntimeTest {
         .hasSize(3);
     assertThat(h.llm.requests.get(0).tools()).extracting(t -> t.name())
         .containsExactly("analyze_event", "summarize_conversation", "draft_reply",
-            "create_question", "create_task");
+            "create_question", "create_task", "query_workbench");
 
     AgentViews.RunDetail detail = h.runDetail(created.runId());
     assertThat(detail.toolCalls()).hasSize(3);
@@ -469,7 +469,7 @@ class AgentRuntimeTest {
           "{\"conversationId\":4,\"messageIds\":[" + args + "]}");
     }
     h.llm.enqueueText("已读取两条");
-    long id = h.startRun(h.newSession().id(), "总结").runId();
+    long id = h.startWithEvidence(h.newSession().id(), "总结").runId();
     assertThat(h.run(id).stepCount()).isEqualTo(7);
     assertThat(h.run(id).status()).isEqualTo(AgentRunStatus.SUCCEEDED);
     h.clock.advance(java.time.Duration.ofDays(90));
@@ -478,7 +478,7 @@ class AgentRuntimeTest {
           "{\"conversationId\":4,\"timeRange\":7}");
     }
     h.llm.enqueueText("范围内无可见消息");
-    id = h.startRun(h.newSession().id(), "近七天").runId();
+    id = h.startWithEvidence(h.newSession().id(), "近七天").runId();
     assertThat(h.run(id).status()).isEqualTo(AgentRunStatus.SUCCEEDED);
     assertThat(h.toolCalls.findByRunId(id)).hasSize(4)
         .allMatch(c -> c.status() == ToolCallStatus.SUCCEEDED);

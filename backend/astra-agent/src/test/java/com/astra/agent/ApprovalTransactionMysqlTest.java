@@ -119,6 +119,19 @@ class ApprovalTransactionMysqlTest {
         "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysql --default-character-set=utf8mb4 -uroot "
             + "< /tmp/astra-schema.sql");
     assertThat(applied.getExitCode()).as(applied.getStderr()).isZero();
+    prepareApprovalFixture(jdbcUrl, username, password);
+  }
+
+  // Isolated Testcontainers fixture while the public Iter 3 snapshot is pending.
+  static void prepareApprovalFixture(String url, String user, String pwd) throws Exception {
+    try (var db = java.sql.DriverManager.getConnection(url, user, pwd);
+         var statement = db.createStatement();
+         var columns = statement.executeQuery(
+             "SHOW COLUMNS FROM agent_tool_approval LIKE 'approved_arguments'")) {
+      if (!columns.next()) {
+        statement.execute("ALTER TABLE agent_tool_approval ADD approved_arguments JSON NULL");
+      }
+    }
   }
 
   @AfterAll
@@ -418,7 +431,7 @@ class ApprovalTransactionMysqlTest {
 
     @Bean
     ToolApprovalRepository approvalRepository(ToolApprovalMapper mapper) {
-      return new ToolApprovalRepositoryImpl(mapper);
+      return new ToolApprovalRepositoryImpl(mapper, AgentJson.defaultMapper());
     }
 
     @Bean
@@ -527,6 +540,7 @@ class ApprovalTransactionMysqlTest {
       handlers.add(new StubHandler(ToolName.SUMMARIZE_CONVERSATION));
       handlers.add(new StubHandler(ToolName.DRAFT_REPLY));
       handlers.add(new StubHandler(ToolName.CREATE_TASK));
+      handlers.add(new StubHandler(ToolName.QUERY_WORKBENCH));
       return new ToolRegistry(handlers);
     }
 
@@ -541,9 +555,9 @@ class ApprovalTransactionMysqlTest {
                                               ToolRegistry registry, AgentTraceService traces,
                                               AuditService audit, CurrentUserProvider users,
                                               AgentLocks locks, SpringAgentTransactions
-                                                  transactions, Clock clock) {
+                                                  transactions, Clock clock, ToolApprovalRepository approvals) {
       return new ApprovedToolExecutor(calls, runs, registry, traces, audit, users, locks,
-          transactions, clock);
+          transactions, clock, approvals, org.mockito.Mockito.mock(com.astra.agent.skill.SkillRepository.class));
     }
 
     @Bean

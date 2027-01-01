@@ -143,6 +143,7 @@ class ProductionApprovalMysqlTest {
         "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysql --default-character-set=utf8mb4 -uroot "
             + "< /tmp/astra-schema.sql");
     assertThat(applied.getExitCode()).as(applied.getStderr()).isZero();
+    ApprovalTransactionMysqlTest.prepareApprovalFixture(jdbcUrl, username, password);
   }
 
   @AfterAll
@@ -168,6 +169,62 @@ class ProductionApprovalMysqlTest {
             "astra.agent.approval-ttl-minutes=10",
             "astra.agent.run-timeout-seconds=120")
         .withUserConfiguration(ProductionBeans.class);
+  }
+
+  @Test
+  void twoWindowsAndCompetingEditsCommitOnlyTheWinningVersion() {
+    runner().run(context -> {
+      Fixture f = new Fixture(context);
+      var actor = f.actor(USER_MAIN);
+      var a = f.chatService.createSession(actor, "a", List.of(), "a");
+      var b = f.chatService.createSession(actor, "b", List.of(), "b");
+      var barrier = new java.util.concurrent.CyclicBarrier(2);
+      var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+      try {
+        f.llm.enqueueToolCall("proposal", "create_task", "{\"text\":\"原稿\"}");
+        f.llm.enqueueText("已创建");
+        var starts = List.of(a, b).stream().map(s -> pool.submit(() -> {
+          barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+          try {
+            f.chatService.createRun(actor, s.id(), "任务", List.of(), null, "run");
+            return "created";
+          } catch (BusinessException ex) {
+            return ex.code().name();
+          }
+        })).toList();
+        assertThat(List.of(starts.get(0).get(), starts.get(1).get()))
+            .containsExactlyInAnyOrder("created", "AGENT_RUN_ACTIVE");
+        long run = f.chatService.active(actor).id();
+        long approval = f.approvalId(run);
+        assertThat(f.jdbc.queryForObject("SELECT COUNT(*) FROM agent_message", Integer.class)).isOne();
+        var other = f.actor(9);
+        assertThat(f.chatService.active(other)).isNull();
+        f.chatService.createSession(other, "other", List.of(), "other");
+        var service = context.getBean(com.astra.agent.approval.AgentApprovalService.class);
+        var confirmations = List.of("编辑甲", "编辑乙").stream().map(text -> pool.submit(() -> {
+          barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+          try {
+            return service.confirm(actor, approval, Map.of("eventId", 2, "text", text,
+                "ownerId", 11, "sourceMessageIds", List.of(803)), "edit").toolStatus().name();
+          } catch (BusinessException ex) {
+            return ex.code().name();
+          }
+        })).toList();
+        assertThat(List.of(confirmations.get(0).get(), confirmations.get(1).get()))
+            .containsExactlyInAnyOrder("SUCCEEDED", "CONFLICT");
+        assertThat(f.jdbc.queryForObject("SELECT JSON_UNQUOTE(JSON_EXTRACT(`arguments`, '$.text')) "
+            + "FROM agent_tool_call", String.class)).isEqualTo("原稿");
+        String winner = f.jdbc.queryForObject("SELECT JSON_UNQUOTE(JSON_EXTRACT(approved_arguments, '$.text')) "
+            + "FROM agent_tool_approval", String.class);
+        assertThat(winner).isIn("编辑甲", "编辑乙");
+        assertThat(f.jdbc.queryForObject("SELECT task_text FROM wb_task", String.class)).isEqualTo(winner);
+        assertThat(f.traceCount(run, "approval_decided")).isOne();
+        assertThat(f.traceCount(run, "tool_result")).isOne();
+        assertThat(f.chatService.active(actor)).isNull();
+      } finally {
+        pool.shutdownNow();
+      }
+    });
   }
 
   @Test
@@ -449,8 +506,8 @@ class ProductionApprovalMysqlTest {
       long toolCallId = f.toolCallId(runId);
       long approvalId = f.approvalId(runId);
       // Simulate a decision persisted before execution, then revoke the owner's permission.
-      f.jdbc.update("UPDATE agent_tool_approval SET decision = 'APPROVED', decided_at = NOW(3) "
-          + "WHERE id = ?", approvalId);
+      f.jdbc.update("UPDATE agent_tool_approval SET decision = 'APPROVED', decided_at = NOW(3), "
+          + "approved_arguments = ? WHERE id = ?", f.questionArguments(), approvalId);
       f.jdbc.update("UPDATE agent_tool_call SET call_status = 'APPROVED' WHERE id = ?", toolCallId);
       f.setUserRole(USER_MAIN, "ADMIN");
 
@@ -856,7 +913,10 @@ class ProductionApprovalMysqlTest {
         llm.enqueueText(finalText);
       }
       AgentViews.RunCreated created = chatService.createRun(owner, session.id(), "执行工具",
-          List.of(), null, "req_test_run");
+          List.of(new com.astra.agent.session.AgentContextRef(
+              com.astra.agent.session.AgentContextRefType.EVENT, 2),
+              new com.astra.agent.session.AgentContextRef(
+                  com.astra.agent.session.AgentContextRefType.MESSAGE, 803)), null, "req_test_run");
       return created.runId();
     }
 

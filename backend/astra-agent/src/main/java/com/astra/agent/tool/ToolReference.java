@@ -2,12 +2,15 @@ package com.astra.agent.tool;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
-/** Reference returned to the model/UI. eventId is only set for TASK references. */
+/** Only the domain service can supply a visible parent event. */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ToolReference(Long eventId, ToolRefType type, long id, String code) {
   public ToolReference {
     if (type == null) {
       throw new IllegalArgumentException("type is required");
+    }
+    if (type == ToolRefType.TASK && eventId == null || eventId != null && eventId <= 0) {
+      throw new IllegalArgumentException("Invalid parent event");
     }
     if (id <= 0) {
       throw new IllegalArgumentException("id must be positive");

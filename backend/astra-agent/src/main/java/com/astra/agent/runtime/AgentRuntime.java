@@ -247,6 +247,7 @@ public class AgentRuntime implements RunResumeTrigger {
           return;
         }
 
+        promptBuilder.references(actor, run.contextRefs(), toolCalls.findByRunId(run.id()));
         List<LlmMessage> llmMessages = buildMessages(run, actor, skill);
         int step = run.stepCount() + 1;
         AgentRun withStep = run.withStepCount(step, OffsetDateTime.now(clock));
@@ -279,6 +280,7 @@ public class AgentRuntime implements RunResumeTrigger {
 
         List<LlmToolCall> calls = stepResult.toolCalls();
         if (calls.isEmpty()) {
+          promptBuilder.references(actor, run.contextRefs(), toolCalls.findByRunId(run.id()));
           finalizeSuccess(run, actor, stepResult.text(), requestId, sliceStart);
           return;
         }
@@ -407,9 +409,23 @@ public class AgentRuntime implements RunResumeTrigger {
   }
 
   private List<LlmMessage> buildMessages(AgentRun run, CurrentUser actor, Skill skill) {
-    List<AgentMessage> all = messages.findBySessionId(run.sessionId());
+    List<AgentMessage> all = messages.findRecent(run.sessionId(), null, 20);
+    Map<Long, AgentRun> outputs = new java.util.HashMap<>();
+    for (var prior : runs.findBySessionId(run.sessionId())) {
+      if (prior.outputMessageId() != null) outputs.put(prior.outputMessageId(), prior);
+    }
     List<AgentMessage> history = new ArrayList<>();
-    for (AgentMessage message : all) {
+    for (int i = all.size() - 1; i >= 0; i--) {
+      AgentMessage message = all.get(i);
+      if (message.role() == MessageRole.ASSISTANT) {
+        var prior = outputs.get(message.id());
+        if (prior == null || prior.status() != AgentRunStatus.SUCCEEDED) continue;
+        try {
+          promptBuilder.references(actor, prior.contextRefs(), toolCalls.findByRunId(prior.id()));
+        } catch (BusinessException revoked) {
+          continue;
+        }
+      }
       if (message.id() <= run.inputMessageId()) {
         history.add(message);
       }
@@ -418,8 +434,11 @@ public class AgentRuntime implements RunResumeTrigger {
         promptBuilder.build(actor, run.contextRefs(), skill, history));
     for (ToolCall call : toolCalls.findByRunId(run.id())) {
       String callId = callId(call.id());
+      var approved = call.readOnly() ? null : approvals.findByToolCallId(call.id())
+          .map(ToolApproval::approvedArguments).orElse(null);
       LlmMessage assistant = LlmMessage.assistantToolCalls(List.of(new LlmToolCall(
-          callId, call.toolName().wireName(), AgentJson.write(json, call.arguments()))));
+          callId, call.toolName().wireName(), AgentJson.write(json,
+              approved == null ? call.arguments() : approved))));
       result.add(assistant);
       result.add(LlmMessage.tool(callId, call.toolName().wireName(), ToolTranscript.encode(json, call)));
     }
@@ -468,7 +487,7 @@ public class AgentRuntime implements RunResumeTrigger {
       return HandleResult.after(failed, failures);
     }
 
-    String validationError = validateArguments(actor, handler, arguments);
+    String validationError = validateArguments(run, actor, handler, arguments);
     if (validationError != null) {
       ToolCall failed = toolCalls.insert(new ToolCall(0, run.id(), toolName, arguments,
           ToolCallStatus.FAILED, toolName.readOnly(), truncate(validationError, 1000), null,
@@ -654,11 +673,14 @@ public class AgentRuntime implements RunResumeTrigger {
     return used + slice >= limitNanos;
   }
 
-  private String validateArguments(CurrentUser actor, ToolHandler handler,
+  private String validateArguments(AgentRun run, CurrentUser actor, ToolHandler handler,
                                    Map<String, Object> arguments) {
     try {
       ToolArgumentValidator.validate(handler.inputSchema(), arguments);
-      handler.validate(actor, arguments);
+      promptBuilder.references(actor, run.contextRefs(), toolCalls.findByRunId(run.id()))
+          .check(handler.name(), arguments);
+      if (handler.name().readOnly()) handler.validate(actor, arguments);
+      else com.astra.agent.tool.WriteArguments.check(handler, actor, arguments, true);
       return null;
     } catch (BusinessException ex) {
       return ex.getMessage();

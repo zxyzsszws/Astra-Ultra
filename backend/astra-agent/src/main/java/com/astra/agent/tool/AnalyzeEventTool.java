@@ -65,7 +65,7 @@ public class AnalyzeEventTool implements ToolHandler {
       }
       refs.add(ToolReference.of(ToolRefType.EVENT, event.id(), event.code()));
       for (WorkbenchQueryService.Question q : event.questions()) {
-        refs.add(ToolReference.of(ToolRefType.QUESTION, q.id(), q.code()));
+        refs.add(new ToolReference(event.id(), ToolRefType.QUESTION, q.id(), q.code()));
       }
       for (WorkbenchQueryService.Task t : event.tasks()) {
         refs.add(ToolReference.task(event.id(), t.id(), t.code()));
@@ -78,11 +78,11 @@ public class AnalyzeEventTool implements ToolHandler {
     if (questionId != null) {
       WorkbenchQueryService.Question question = workbench.requireQuestion(context.actor(), questionId);
       data.put("question", question);
-      refs.add(ToolReference.of(ToolRefType.QUESTION, question.id(), question.code()));
+      refs.add(new ToolReference(question.eventId(), ToolRefType.QUESTION, question.id(), question.code()));
       if (!summary.isEmpty()) {
         summary.append("；");
       }
-      summary.append("已读取问题 ").append(question.code()).append("（").append(question.title()).append("）");
+      summary.append("已读取问题 ").append(question.code());
     }
     return ToolExecutionResult.ok(ToolArgs.truncate(summary.toString(), 900), data, refs);
   }

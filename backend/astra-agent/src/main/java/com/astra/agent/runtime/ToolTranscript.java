@@ -41,6 +41,23 @@ final class ToolTranscript {
       return full;
     }
     if (root.path("data").isObject() && root.path("refs").isArray()) {
+      if (call.toolName() == ToolName.QUERY_WORKBENCH) {
+        var result = partialResult(json, root);
+        var data = result.putObject("data");
+        for (String key : java.util.List.of("page", "pageSize", "total")) {
+          data.set(key, root.path("data").path(key));
+        }
+        var items = data.putArray("items");
+        var refs = result.putArray("refs");
+        for (JsonNode item : root.path("data").path("items")) {
+          var ref = root.path("refs").path(items.size());
+          if (ref.isMissingNode()) break;
+          int size = items.size();
+          appendIfFits(json, result, items, item, refs, ref);
+          if (items.size() == size) break;
+        }
+        return AgentJson.write(json, result);
+      }
       if (call.toolName() == ToolName.ANALYZE_EVENT) {
         return eventAnalysis(json, root);
       }

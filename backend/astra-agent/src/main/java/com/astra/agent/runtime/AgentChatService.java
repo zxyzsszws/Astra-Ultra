@@ -89,6 +89,11 @@ public class AgentChatService {
     this.clock = clock;
   }
 
+  public AgentViews.RunSummary active(CurrentUser actor) {
+    AgentAccess.requireBusiness(actor);
+    return runs.active(actor.userId(), false).map(AgentChatService::toSummary).orElse(null);
+  }
+
   public PageResult<AgentViews.Session> listSessions(CurrentUser actor, int page, int pageSize) {
     AgentAccess.requireBusiness(actor);
     if (page < 1) {
@@ -100,7 +105,7 @@ public class AgentChatService {
     long total = sessions.countByUserId(actor.userId());
     List<AgentSession> found = sessions.findByUserId(actor.userId(), (page - 1) * pageSize,
         pageSize);
-    return new PageResult<>(found.stream().map(AgentChatService::toView).toList(), page, pageSize,
+    return new PageResult<>(found.stream().map(s -> visibleSession(actor, s)).toList(), page, pageSize,
         total);
   }
 
@@ -116,13 +121,38 @@ public class AgentChatService {
     }
     List<AgentContextRef> refs = normalizeRefs(contextRefs);
     validateContext(actor, refs);
-    OffsetDateTime now = OffsetDateTime.now(clock);
-    AgentSession session = sessions.insert(new AgentSession(0, actor.userId(), cleanTitle, refs,
-        now, now));
-    audit.append(actor, new AuditService.Entry(AuditAction.AGENT_SESSION_CREATED,
-        AuditTarget.AGENT_SESSION, session.id(), cleanTitle, "创建 Agent 会话",
-        AuditService.Result.SUCCESS, requestId));
-    return toView(session);
+    String name = cleanTitle;
+    return userTransaction(actor, () -> {
+      requireIdle(actor);
+      OffsetDateTime now = OffsetDateTime.now(clock);
+      AgentSession session = sessions.insert(new AgentSession(0, actor.userId(), name, refs,
+          now, now));
+      audit.append(actor, new AuditService.Entry(AuditAction.AGENT_SESSION_CREATED,
+          AuditTarget.AGENT_SESSION, session.id(), "", "创建 Agent 会话",
+          AuditService.Result.SUCCESS, requestId));
+      return toView(session);
+    });
+  }
+
+  private <T> T userTransaction(CurrentUser actor, java.util.function.Supplier<T> action) {
+    return locks.withLock("user:" + actor.userId(), () -> {
+      for (int attempt = 1; ; attempt++) {
+        try {
+          return transactions.inTransaction(() -> {
+            sessions.lockUserSessions(actor.userId());
+            return action.get();
+          });
+        } catch (org.springframework.dao.PessimisticLockingFailureException ex) {
+          if (attempt >= 3) throw new BusinessException(ErrorCode.AGENT_BUSY, "请稍后重试");
+        }
+      }
+    });
+  }
+
+  private void requireIdle(CurrentUser actor) {
+    if (runs.active(actor.userId(), true).isPresent()) {
+      throw new BusinessException(ErrorCode.AGENT_RUN_ACTIVE, "已有进行中的 Agent 运行");
+    }
   }
 
   public AgentViews.SessionDetail getSessionDetail(CurrentUser actor, long sessionId,
@@ -174,16 +204,41 @@ public class AgentChatService {
     for (AgentMessage message : fetched) {
       Long runId = message.role() == MessageRole.ASSISTANT
           ? outputRunIdByMessage.get(message.id()) : null;
+      boolean visible = visible(actor, message.contextRefs(), runId);
       messageViews.add(new AgentViews.Message(message.id(), message.sessionId(), message.role(),
-          message.content(), runId, message.contextRefs(), message.createdAt()));
+          visible ? message.content() : "引用已不可访问", runId,
+          visible ? message.contextRefs() : List.of(), message.createdAt()));
     }
     List<AgentViews.RunSummary> runViews = relatedRuns.stream()
         .map(AgentChatService::toSummary).toList();
-    return new AgentViews.SessionDetail(toView(session), messageViews, runViews, nextBefore);
+    return new AgentViews.SessionDetail(visibleSession(actor, session), messageViews, runViews, nextBefore);
+  }
+
+  private AgentViews.Session visibleSession(CurrentUser actor, AgentSession session) {
+    return visible(actor, session.contextRefs(), null) ? toView(session)
+        : new AgentViews.Session(session.id(), session.title(), List.of(),
+            session.createdAt(), session.updatedAt());
+  }
+
+  private boolean visible(CurrentUser actor, List<AgentContextRef> refs, Long runId) {
+    try {
+      if (runId != null) requireOwnedRun(actor, runId);
+      else validateContext(actor, refs);
+      return true;
+    } catch (BusinessException denied) {
+      return false;
+    }
   }
 
   public void deleteSession(CurrentUser actor, long sessionId, String requestId) {
     AgentAccess.requireBusiness(actor);
+    userTransaction(actor, () -> {
+      deleteSessionTx(actor, sessionId, requestId);
+      return null;
+    });
+  }
+
+  private void deleteSessionTx(CurrentUser actor, long sessionId, String requestId) {
     AgentSession session = sessions.findById(sessionId)
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Agent 会话不存在"));
     if (session.userId() != actor.userId()) {
@@ -203,7 +258,7 @@ public class AgentChatService {
       sessions.deleteById(sessionId);
     });
     audit.append(actor, new AuditService.Entry(AuditAction.AGENT_SESSION_DELETED,
-        AuditTarget.AGENT_SESSION, sessionId, session.title(), "删除 Agent 会话",
+        AuditTarget.AGENT_SESSION, sessionId, "", "删除 Agent 会话",
         AuditService.Result.SUCCESS, requestId));
   }
 
@@ -224,19 +279,20 @@ public class AgentChatService {
       throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问该 Agent 会话");
     }
     List<AgentContextRef> requested = normalizeRefs(contextRefs);
-    List<AgentContextRef> effective = requested.isEmpty() ? session.contextRefs() : requested;
-    validateContext(actor, effective);
     if (skillId != null) {
       skillAdminService.requireUsable(skillId);
     }
     OffsetDateTime now = OffsetDateTime.now(clock);
-    record Created(AgentMessage message, AgentRun run) {}
-    Created created = locks.withLock(AgentLocks.sessionKey(sessionId), () -> {
+    record Created(AgentMessage message, AgentRun run, AgentSession previous) {}
+    Created created = userTransaction(actor, () -> {
+      requireIdle(actor);
       AgentSession latestSession = sessions.findById(sessionId)
           .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Agent 会话不存在"));
-      if (runs.findActiveBySessionId(sessionId).isPresent()) {
-        throw new BusinessException(ErrorCode.AGENT_RUN_ACTIVE, "该会话已有进行中的 Agent 运行");
+      if (latestSession.userId() != actor.userId()) {
+        throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问该 Agent 会话");
       }
+      List<AgentContextRef> effective = contextRefs == null ? latestSession.contextRefs() : requested;
+      validateContext(actor, effective);
       AgentMessage insertedMessage = messages.insert(new AgentMessage(0, sessionId,
           MessageRole.USER, text, null, effective, now));
       AgentRun insertedRun = runs.insert(new AgentRun(0, sessionId, actor.userId(), skillId,
@@ -244,11 +300,18 @@ public class AgentChatService {
           now, null, now, now));
       sessions.update(new AgentSession(latestSession.id(), latestSession.userId(),
           latestSession.title(), effective, latestSession.createdAt(), now));
-      return new Created(insertedMessage, insertedRun);
+      return new Created(insertedMessage, insertedRun, latestSession);
     });
     if (!runtime.start(created.run().id(), sessionId, requestId)) {
-      runs.deleteById(created.run().id());
-      messages.deleteById(created.message().id());
+      userTransaction(actor, () -> {
+        if (runs.lock(created.run().id()).filter(r -> r.status() == AgentRunStatus.RUNNING
+            && r.stepCount() == 0).isPresent()) {
+          runs.deleteById(created.run().id());
+          messages.deleteById(created.message().id());
+          sessions.update(created.previous());
+        }
+        return null;
+      });
       throw new BusinessException(ErrorCode.AGENT_BUSY, "Agent 繁忙，请稍后重试");
     }
     return new AgentViews.RunCreated(created.run().id(), created.message().id(), sessionId);
@@ -261,6 +324,7 @@ public class AgentChatService {
     if (run.userId() != actor.userId()) {
       throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问该 Agent 运行");
     }
+    promptBuilder.references(actor, run.contextRefs(), toolCalls.findByRunId(run.id()));
     return run;
   }
 
@@ -273,7 +337,8 @@ public class AgentChatService {
       String argumentsSummary = "";
       try {
         argumentsSummary = toolRegistry.handler(call.toolName())
-            .summarizeArguments(call.arguments());
+            .summarizeArguments(approval != null && approval.approvedArguments() != null
+                ? approval.approvedArguments() : call.arguments());
         if (argumentsSummary == null) {
           argumentsSummary = "";
         }
@@ -284,7 +349,8 @@ public class AgentChatService {
           call.readOnly(), argumentsSummary, call.resultSummary(),
           approval == null ? null : approval.id(),
           approval == null ? null : approval.expiresAt(),
-          call.startedAt(), call.endedAt()));
+          call.startedAt(), call.endedAt(), com.astra.agent.tool.WriteArguments.changed(
+              call.arguments(), approval == null ? null : approval.approvedArguments())));
     }
     return new AgentViews.RunDetail(toSummary(run), events, calls);
   }
@@ -315,7 +381,7 @@ public class AgentChatService {
   }
 
   private AgentRun cancelRunTx(CurrentUser actor, long runId, String requestId) {
-    AgentRun latest = runs.findById(runId)
+    AgentRun latest = runs.lock(runId)
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Agent 运行不存在"));
     if (latest.status().terminal()) {
       throw new BusinessException(ErrorCode.CONFLICT, "运行已结束");
@@ -476,11 +542,10 @@ public class AgentChatService {
     if (refs == null || refs.isEmpty()) {
       return List.of();
     }
-    LinkedHashSet<AgentContextRef> unique = new LinkedHashSet<>(refs);
-    if (unique.size() > MAX_CONTEXT_REFS) {
+    if (refs.size() > MAX_CONTEXT_REFS || refs.stream().anyMatch(java.util.Objects::isNull)) {
       throw new BusinessException(ErrorCode.VALIDATION_ERROR, "上下文引用不能超过 20 个");
     }
-    return List.copyOf(unique);
+    return List.copyOf(new LinkedHashSet<>(refs));
   }
 
   static Map<String, Object> payload(Object... pairs) {

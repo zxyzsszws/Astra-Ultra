@@ -138,7 +138,9 @@ class ToolTranscriptRuntimeTest {
       check.accept(result, stored);
       h.llm.enqueueText("已结合工具结果回答");
     };
-    long id = h.startRun(sessionId, "请处理事件").runId();
+    long id = h.startRun(sessionId, "请处理事件", List.of(
+        new com.astra.agent.session.AgentContextRef(com.astra.agent.session.AgentContextRefType.EVENT, 38)),
+        null).runId();
     assertThat(h.run(id).status()).isEqualTo(AgentRunStatus.SUCCEEDED);
     assertThat(h.llm.callCount()).isEqualTo(2);
   }

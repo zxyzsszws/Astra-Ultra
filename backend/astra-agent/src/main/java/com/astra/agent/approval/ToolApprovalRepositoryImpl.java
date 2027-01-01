@@ -1,6 +1,8 @@
 package com.astra.agent.approval;
 
 import com.astra.agent.support.AgentTime;
+import com.astra.agent.support.AgentJson;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -12,9 +14,11 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ToolApprovalRepositoryImpl implements ToolApprovalRepository {
   private final ToolApprovalMapper mapper;
+  private final ObjectMapper json;
 
-  public ToolApprovalRepositoryImpl(ToolApprovalMapper mapper) {
+  public ToolApprovalRepositoryImpl(ToolApprovalMapper mapper, ObjectMapper json) {
     this.mapper = mapper;
+    this.json = json;
   }
 
   @Override
@@ -44,14 +48,25 @@ public class ToolApprovalRepositoryImpl implements ToolApprovalRepository {
   }
 
   @Override
+  public Optional<ToolApproval> lock(long id) {
+    return Optional.ofNullable(mapper.selectOne(Wrappers.<ToolApprovalEntity>lambdaQuery()
+        .eq(ToolApprovalEntity::getId, id).last("FOR UPDATE"))).map(this::toDomain);
+  }
+
+  @Override
   public boolean decideIfPending(long id, ApprovalDecision decision, OffsetDateTime decidedAt,
-                                 String note) {
+                                 String note, java.util.Map<String, Object> approved) {
     LambdaUpdateWrapper<ToolApprovalEntity> update = Wrappers.<ToolApprovalEntity>lambdaUpdate()
         .eq(ToolApprovalEntity::getId, id)
         .isNull(ToolApprovalEntity::getDecision)
         .set(ToolApprovalEntity::getDecision, decision.name())
         .set(ToolApprovalEntity::getDecidedAt, AgentTime.toLocal(decidedAt))
         .set(ToolApprovalEntity::getNote, note == null ? "" : note);
+    if (decision == ApprovalDecision.APPROVED) {
+      if (approved == null) throw new IllegalArgumentException("Missing approved arguments");
+      update.gt(ToolApprovalEntity::getExpiresAt, AgentTime.toLocal(decidedAt))
+          .set(ToolApprovalEntity::getApprovedArguments, AgentJson.write(json, approved));
+    }
     return mapper.update(null, update) > 0;
   }
 
@@ -73,6 +88,7 @@ public class ToolApprovalRepositoryImpl implements ToolApprovalRepository {
     return new ToolApproval(e.getId(), e.getToolCallId(), e.getUserId(),
         e.getDecision() == null ? null : ApprovalDecision.valueOf(e.getDecision()),
         AgentTime.toOffset(e.getDecidedAt()), AgentTime.toOffset(e.getExpiresAt()),
-        e.getNote(), AgentTime.toOffset(e.getCreatedAt()));
+        e.getNote(), AgentTime.toOffset(e.getCreatedAt()), e.getApprovedArguments() == null
+            ? null : AgentJson.readMap(json, e.getApprovedArguments()));
   }
 }

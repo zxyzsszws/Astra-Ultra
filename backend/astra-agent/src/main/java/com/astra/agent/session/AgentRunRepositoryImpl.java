@@ -50,6 +50,29 @@ public class AgentRunRepositoryImpl implements AgentRunRepository {
   }
 
   @Override
+  public Optional<AgentRun> lock(long id) {
+    return Optional.ofNullable(mapper.selectOne(Wrappers.<AgentRunEntity>lambdaQuery()
+        .eq(AgentRunEntity::getId, id).last("FOR UPDATE"))).map(this::toDomain);
+  }
+
+  @Override
+  public Optional<AgentRun> active(long userId, boolean forUpdate) {
+    return mapper.selectList(Wrappers.<AgentRunEntity>lambdaQuery()
+        .eq(AgentRunEntity::getUserId, userId)
+        .in(AgentRunEntity::getRunStatus, "RUNNING", "WAITING_APPROVAL")
+        .orderByDesc(AgentRunEntity::getStartedAt)
+        .last(forUpdate ? "LIMIT 1 FOR UPDATE" : "LIMIT 1"))
+        .stream().findFirst().map(this::toDomain);
+  }
+
+  @Override
+  public List<AgentRun> activeRuns() {
+    return mapper.selectList(Wrappers.<AgentRunEntity>lambdaQuery()
+        .in(AgentRunEntity::getRunStatus, "RUNNING", "WAITING_APPROVAL"))
+        .stream().map(this::toDomain).toList();
+  }
+
+  @Override
   public Optional<AgentRun> findActiveBySessionId(long sessionId) {
     return mapper.selectList(Wrappers.<AgentRunEntity>lambdaQuery()
             .eq(AgentRunEntity::getSessionId, sessionId)
