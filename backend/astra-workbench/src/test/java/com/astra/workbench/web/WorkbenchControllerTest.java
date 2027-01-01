@@ -195,6 +195,81 @@ class WorkbenchControllerTest {
             .andExpect(jsonPath("$.code").value("NOT_FOUND"));
     }
 
+    @Test
+    void iter3QuickFiltersCandidatesAndEventOverviewsExposeContractFields() throws Exception {
+        addTask(3L, "TASK-003", 8L, "ASSIGNED", 803L);
+        addTask(4L, "TASK-004", 8L, "COMPLETED", 803L);
+
+        mvc.perform(get("/api/workbench/events")
+                .param("filter", "all").param("quickFilter", "awaitingReply")
+                .param("page", "1").param("pageSize", "20").requestAttr("requestId", "req_mvc"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.total").value(2))
+            .andExpect(jsonPath("$.data.counts.all").value(2))
+            .andExpect(jsonPath("$.data.counts.pending").value(2))
+            .andExpect(jsonPath("$.data.items[1].itemId").value(2))
+            .andExpect(jsonPath("$.data.items[1].matchedQuestionIds[0]").value(20))
+            .andExpect(jsonPath("$.data.items[1].matchedTaskIds[0]").value(3));
+
+        mvc.perform(get("/api/workbench/events")
+                .param("filter", "all").param("quickFilter", "myTasks")
+                .param("page", "1").param("pageSize", "20").requestAttr("requestId", "req_mvc"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.total").value(1))
+            .andExpect(jsonPath("$.data.items[0].itemId").value(2))
+            .andExpect(jsonPath("$.data.items[0].matchedTaskIds", hasSize(1)))
+            .andExpect(jsonPath("$.data.items[0].matchedTaskIds[0]").value(3));
+
+        mvc.perform(get("/api/workbench/events")
+                .param("quickFilter", "bad").requestAttr("requestId", "req_mvc"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mvc.perform(get("/api/workbench/candidates")
+                .param("type", "EVENT").param("q", "YS-1102")
+                .param("page", "1").param("pageSize", "20").requestAttr("requestId", "req_mvc"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.total").value(1))
+            .andExpect(jsonPath("$.data.items[0].type").value("EVENT"))
+            .andExpect(jsonPath("$.data.items[0].id").value(2))
+            .andExpect(jsonPath("$.data.items[0].code").value("YS-1102"))
+            .andExpect(jsonPath("$.data.items[0].label").value("高新区产业园三条专线中断"))
+            .andExpect(jsonPath("$.data.items[0].eventId").value(nullValue()));
+
+        mvc.perform(get("/api/workbench/candidates")
+                .param("type", "QUESTION").param("q", "Q-901")
+                .param("page", "1").param("pageSize", "20").requestAttr("requestId", "req_mvc"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.total").value(1))
+            .andExpect(jsonPath("$.data.items[0].type").value("QUESTION"))
+            .andExpect(jsonPath("$.data.items[0].id").value(901))
+            .andExpect(jsonPath("$.data.items[0].eventId").value(nullValue()));
+
+        mvc.perform(get("/api/workbench/candidates")
+                .param("page", "1").param("pageSize", "20").requestAttr("requestId", "req_mvc"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mvc.perform(get("/api/workbench/events/overviews")
+                .param("eventIds", "901,2").requestAttr("requestId", "req_mvc"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data", hasSize(1)))
+            .andExpect(jsonPath("$.data[0].eventId").value(2))
+            .andExpect(jsonPath("$.data[0].conversationName").value("网络故障应急处置群"))
+            .andExpect(jsonPath("$.data[0].questionCount").value(1))
+            .andExpect(jsonPath("$.data[0].replyCount").value(0))
+            .andExpect(jsonPath("$.data[0].taskCount").value(3))
+            .andExpect(jsonPath("$.data[0].completedTaskCount").value(2))
+            .andExpect(jsonPath("$.data[0].awaitingReply", hasSize(1)))
+            .andExpect(jsonPath("$.data[0].awaitingReply[0].id").value(20))
+            .andExpect(jsonPath("$.data[0].updatedAt").isNotEmpty());
+
+        mvc.perform(get("/api/workbench/events/overviews")
+                .param("eventIds", "2,2").requestAttr("requestId", "req_mvc"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
     private void addTask(long id, String code, long ownerId, String status, long sourceMessageId) {
         WbTask task = new WbTask();
         task.setId(id);
