@@ -135,6 +135,7 @@ class AgentRuntimeTest {
         new ToolCall("call-s", "summarize_conversation",
             "{\"conversationId\":4,\"messageIds\":[803,804],\"limit\":10}"),
         new ToolCall("call-d", "draft_reply", "{\"eventId\":2,\"purpose\":\"同步进展\"}"));
+    h.llm.enqueueText("{\"summary\":\"故障\",\"sourceIds\":[803]}");
     h.llm.enqueueText("分析、总结和草稿均已完成。");
 
     AgentViews.RunCreated created = h.startWithEvidence(session.id(), "分析事件并起草回复");
@@ -155,8 +156,8 @@ class AgentRuntimeTest {
     assertThat(String.valueOf(draftData.get("draft"))).contains("YS-1102");
 
     // Tool results were fed back to the next model step, and only the six tools are declared.
-    assertThat(h.llm.callCount()).isEqualTo(2);
-    LlmRequest second = h.llm.requests.get(1);
+    assertThat(h.llm.callCount()).isEqualTo(3);
+    LlmRequest second = h.llm.requests.get(2);
     assertThat(second.messages()).extracting(LlmMessage::role)
         .contains(LlmMessage.Role.SYSTEM, LlmMessage.Role.USER, LlmMessage.Role.ASSISTANT,
             LlmMessage.Role.TOOL);
@@ -169,7 +170,7 @@ class AgentRuntimeTest {
     AgentViews.RunDetail detail = h.runDetail(created.runId());
     assertThat(detail.toolCalls()).hasSize(3);
     assertThat(detail.toolCalls().get(0).argumentsSummary()).contains("eventId=2")
-        .contains("focus=空调");
+        .contains("已指定分析重点").doesNotContain("空调");
     assertThat(detail.toolCalls()).allMatch(t -> t.approvalId() == null && t.expiresAt() == null);
     assertThat(h.traceTypes(created.runId())).contains(
         "tool_call", "tool_result", "text", "run_finished");
@@ -467,6 +468,9 @@ class AgentRuntimeTest {
     for (String args : List.of("999", "900", "803", "999", "900", "804")) {
       h.llm.enqueueToolCall("read", "summarize_conversation",
           "{\"conversationId\":4,\"messageIds\":[" + args + "]}");
+      if (args.equals("803") || args.equals("804")) {
+        h.llm.enqueueText("{\"summary\":\"成功\",\"sourceIds\":[" + args + "]}");
+      }
     }
     h.llm.enqueueText("已读取两条");
     long id = h.startWithEvidence(h.newSession().id(), "总结").runId();

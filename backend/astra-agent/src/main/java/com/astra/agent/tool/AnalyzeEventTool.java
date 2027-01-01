@@ -102,7 +102,7 @@ public class AnalyzeEventTool implements ToolHandler {
     }
     if (focus != null) {
       if (!text.isEmpty()) text.append("，");
-      text.append("focus=").append(ToolArgs.truncate(focus, 60));
+      text.append("已指定分析重点");
     }
     return text.toString();
   }

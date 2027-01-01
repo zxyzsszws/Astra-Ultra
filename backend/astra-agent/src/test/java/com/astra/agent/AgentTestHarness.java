@@ -161,7 +161,8 @@ public final class AgentTestHarness {
           return new com.astra.agent.tool.QueryWorkbenchTool.Page(List.of(fact), 1);
         })),
         new AnalyzeEventTool(workbench),
-        new SummarizeConversationTool(core, core, clock),
+        new SummarizeConversationTool(core, core, clock, llm, modelConfigService, json,
+            properties, core::visiblePageStub),
         new DraftReplyTool(workbench, core, core),
         new CreateQuestionTool(workbench, workbench, core, core),
         new CreateTaskTool(workbench, workbench, core, core)));
@@ -466,6 +467,26 @@ public final class AgentTestHarness {
         filtered = filtered.subList(filtered.size() - limit, filtered.size());
       }
       return List.copyOf(filtered);
+    }
+
+    private List<Message> snapshot;
+    public int pages;
+    public Runnable afterPage = () -> {};
+
+    com.astra.agent.tool.MessagePages.Page visiblePageStub(CurrentUser actor, long conversationId,
+        OffsetDateTime from, OffsetDateTime to, String cursor, int limit) {
+      requireReadable(actor, conversationId);
+      if (cursor == null) {
+        snapshot = visibleMessages(actor, conversationId, Set.of(), from, to, 0).stream()
+            .sorted(Comparator.comparing(Message::sentAt).thenComparingLong(Message::id).reversed())
+            .toList();
+      }
+      int start = cursor == null ? 0 : Integer.parseInt(cursor);
+      int end = Math.min(snapshot.size(), start + limit);
+      pages++;
+      afterPage.run();
+      return new com.astra.agent.tool.MessagePages.Page(snapshot.subList(start, end),
+          end == snapshot.size() ? null : String.valueOf(end), end < snapshot.size());
     }
 
     @Override

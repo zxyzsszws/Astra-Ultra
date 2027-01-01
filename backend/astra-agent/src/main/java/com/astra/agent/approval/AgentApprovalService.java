@@ -590,7 +590,8 @@ public class AgentApprovalService {
 
   private void resumeIfWaiting(long runId, String requestId) {
     AgentRun latest = runs.findById(runId).orElse(null);
-    if (latest != null && latest.status() == AgentRunStatus.WAITING_APPROVAL) {
+    if (latest != null && latest.status() == AgentRunStatus.WAITING_APPROVAL
+        && toolCalls.findByRunId(runId).stream().allMatch(c -> c.status().terminal())) {
       resumeTrigger.resume(runId, requestId);
     }
   }

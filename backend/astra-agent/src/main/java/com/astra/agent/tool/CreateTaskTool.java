@@ -49,7 +49,7 @@ public class CreateTaskTool implements ToolHandler {
     properties.put("eventId", ToolSchemas.integer(1, null, false));
     properties.put("text", ToolSchemas.string(1, 500, false));
     properties.put("ownerId", ToolSchemas.integer(1, null, true));
-    properties.put("dueText", ToolSchemas.string(null, 20, true));
+    properties.put("dueText", ToolSchemas.string(10, 10, true));
     properties.put("sourceMessageIds", ToolSchemas.arrayOf(
         ToolSchemas.integer(1, null, false), 0, 20));
     return ToolSchemas.object(properties, List.of());

@@ -449,7 +449,18 @@ public class AgentChatService {
         }
         ensureToolResult(runId, cancelled);
       } else if (call.status() == ToolCallStatus.EXECUTING) {
+        if (call.readOnly()) {
+          var data = call.toolName() == com.astra.agent.tool.ToolName.SUMMARIZE_CONVERSATION
+              ? com.astra.agent.tool.SummarizeConversationTool.interrupted(
+                  call.arguments(), call.id(), traces.list(runId), "已停止读取") : null;
+          var stopped = call.withStatus(ToolCallStatus.CANCELLED, now, "已停止读取", data, null);
+          if (!toolCalls.updateIfStatus(stopped, ToolCallStatus.EXECUTING)) throw new StateRaceException();
+          ensureToolResult(runId, stopped);
+          continue;
+        }
         throw new BusinessException(ErrorCode.CONFLICT, "写入工具正在执行，无法取消");
+      } else if (!call.readOnly() && call.status() == ToolCallStatus.SUCCEEDED) {
+        throw new BusinessException(ErrorCode.CONFLICT, "写入已提交，请查看执行结果");
       }
     }
     AgentRun target = latest.withStatus(AgentRunStatus.CANCELLED, now, null, null);
@@ -483,11 +494,14 @@ public class AgentChatService {
             && Long.valueOf(call.id()).equals(asLong(e.payload().get("toolCallId")))
             && isTerminalTraceStatus(e.payload().get("status")));
     if (!exists) {
-      traces.append(runId, AgentTraceType.TOOL_RESULT, payload(
+      var result = payload(
           "toolCallId", call.id(),
           "toolName", call.toolName().wireName(),
           "status", call.status().name(),
-          "resultSummary", call.resultSummary()));
+          "resultSummary", call.resultSummary());
+      if (call.resultData() != null && call.resultData().get("data") instanceof Map<?, ?> data
+          && data.get("coverage") instanceof Map<?, ?> coverage) result.put("coverage", coverage);
+      traces.append(runId, AgentTraceType.TOOL_RESULT, result);
     }
   }
 

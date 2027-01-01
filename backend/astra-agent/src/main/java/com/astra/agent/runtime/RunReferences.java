@@ -30,6 +30,8 @@ final class RunReferences {
                 WorkbenchQueryService wb, ConversationQuery chat, MessageQuery query) {
     users.add(actor.userId());
     var parents = new java.util.HashMap<Long, WorkbenchQueryService.Event>();
+    var verifiedQuestions = new HashSet<Long>();
+    var evidence = new HashSet<Long>();
     for (var ref : refs) {
       switch (ref.type()) {
         case EVENT -> events.add(ref.id());
@@ -43,6 +45,23 @@ final class RunReferences {
           && call.status() == ToolCallStatus.FAILED) unsafeSummary = true;
       if (call.status() != ToolCallStatus.SUCCEEDED || call.resultData() == null
           || !(call.resultData().get("refs") instanceof List<?> resultRefs)) continue;
+      if (call.resultData().get("data") instanceof Map<?, ?> data) {
+        // Compare the evidence actually used with today's visible subset. Seeing the event
+        // alone does not imply that all its original source conversations remain readable.
+        Object event = data.get("event");
+        if (event instanceof WorkbenchQueryService.Event e) {
+          verifyEvidence(e.id(), e.evidenceMessageIds(), actor, wb, parents, evidence);
+        } else if (event instanceof Map<?, ?> row && row.get("id") instanceof Number n
+            && row.get("evidenceMessageIds") instanceof List<?> ids) {
+          verifyEvidence(n.longValue(), ids, actor, wb, parents, evidence);
+        }
+        if (!call.readOnly()) {
+          Object created = data.get(call.toolName() == ToolName.CREATE_QUESTION ? "question" : "task");
+          if (created instanceof Map<?, ?> row && row.get("sourceMessageIds") instanceof List<?> sources) {
+            for (Object source : sources) messages.add(((Number) source).longValue());
+          }
+        }
+      }
       for (Object obj : resultRefs) {
         if (!(obj instanceof Map<?, ?> row) || !(row.get("id") instanceof Number n)) continue;
         long id = n.longValue();
@@ -52,8 +71,11 @@ final class RunReferences {
           case "EVENT" -> events.add(id);
           case "QUESTION" -> {
             if (parent == null) questions.add(id);
-            else if (parents.computeIfAbsent(parent, key -> wb.analyzeEvent(actor, key))
-                .questions().stream().noneMatch(q -> q.id() == id)) throw denied();
+            else {
+              if (parents.computeIfAbsent(parent, key -> wb.analyzeEvent(actor, key))
+                  .questions().stream().noneMatch(q -> q.id() == id)) throw denied();
+              verifiedQuestions.add(id);
+            }
           }
           case "CONVERSATION" -> conversations.add(id);
           case "MESSAGE" -> messages.add(id);
@@ -67,7 +89,7 @@ final class RunReferences {
     }
     events.forEach(id -> parents.computeIfAbsent(id, key -> wb.analyzeEvent(actor, key)));
     questions.forEach(id -> wb.requireQuestion(actor, id));
-    parents.values().forEach(e -> e.questions().forEach(q -> questions.add(q.id())));
+    questions.addAll(verifiedQuestions);
     conversations.forEach(id -> chat.requireReadable(actor, id));
     if (!messages.isEmpty()) {
       var visible = query.findVisible(actor, messages);
@@ -76,6 +98,17 @@ final class RunReferences {
         conversations.add(message.conversationId());
         users.add(message.senderId());
       }
+    }
+    messages.addAll(evidence);
+  }
+
+  private static void verifyEvidence(long id, List<?> previous, CurrentUser actor,
+      WorkbenchQueryService wb, Map<Long, WorkbenchQueryService.Event> parents, Set<Long> evidence) {
+    var current = parents.computeIfAbsent(id, key -> wb.analyzeEvent(actor, key));
+    var visible = new HashSet<>(current.evidenceMessageIds());
+    for (Object value : previous) {
+      if (!(value instanceof Number n) || !visible.contains(n.longValue())) throw denied();
+      evidence.add(n.longValue());
     }
   }
 

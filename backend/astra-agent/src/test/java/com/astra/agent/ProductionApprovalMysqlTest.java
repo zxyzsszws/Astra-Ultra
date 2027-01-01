@@ -197,7 +197,7 @@ class ProductionApprovalMysqlTest {
         long run = f.chatService.active(actor).id();
         long approval = f.approvalId(run);
         assertThat(f.jdbc.queryForObject("SELECT COUNT(*) FROM agent_message", Integer.class)).isOne();
-        var other = f.actor(9);
+        var other = f.actor(USER_OTHER);
         assertThat(f.chatService.active(other)).isNull();
         f.chatService.createSession(other, "other", List.of(), "other");
         var service = context.getBean(com.astra.agent.approval.AgentApprovalService.class);
@@ -252,21 +252,50 @@ class ProductionApprovalMysqlTest {
   }
 
   @Test
+  void selectedMessageToEditedQuestionPersistsOnlyApprovedTextAndReplays() {
+    runner().run(context -> {
+      Fixture f = new Fixture(context);
+      var actor = f.actor(USER_MAIN);
+      f.llm.enqueueToolCall("read", "summarize_conversation", "{\"conversationId\":4,\"messageIds\":[803]}");
+      f.llm.enqueueText("{\"summary\":\"已汇总\",\"sourceIds\":[803]}");
+      long run = f.startRun("create_question", "{\"eventId\":2,\"title\":\"待补充\"}", "已创建");
+      assertThat(f.runStatus(run)).isEqualTo("WAITING_APPROVAL");
+      long id = f.approvalId(run);
+      assertThat(f.approvals.pending(actor, id).missingFields()).contains("questionText", "sourceMessageIds");
+      String text = "请核实压缩机更换安排";
+      var edited = Map.<String, Object>of("eventId", 2, "title", "更换安排",
+          "questionText", text, "sourceMessageIds", List.of(803), "assigneeId", 8);
+      f.approvals.confirm(actor, id, edited, "confirm");
+      f.approvals.confirm(actor, id, edited, "repeat");
+      assertThat(f.runStatus(run)).isEqualTo("SUCCEEDED");
+      assertThat(f.jdbc.queryForObject("SELECT question_text FROM wb_question_thread WHERE event_id=2",
+          String.class)).isEqualTo(text);
+      assertThat(f.count("wb_question_source_message")).isOne();
+      assertThat(f.traceCount(run, "approval_decided")).isOne();
+      assertThat(f.traceCount(run, "tool_result")).isEqualTo(2);
+      assertThat(f.traceCount(run, "run_finished")).isOne();
+      assertThat(f.chatService.getRunDetail(actor, run).toString()).contains("COMPLETE", "changedFields")
+          .doesNotContain(text);
+      assertThat(f.llm.requests.get(3).messages().toString()).contains(text).doesNotContain("待补充");
+    });
+  }
+
+  @Test
   void summaryRoundTripsThroughMysqlAndCoreChecksVisibility() {
     runner().run(context -> {
       Fixture f = new Fixture(context);
-      long id = f.startRun("summarize_conversation", "{\"conversationId\":4,\"limit\":1}",
-          "仅覆盖部分消息。");
+      long id = f.startRun("summarize_conversation", "{\"conversationId\":4,\"messageIds\":[803]}",
+          "{\"summary\":\"已完成\",\"sourceIds\":[803]}");
       assertThat(f.runStatus(id)).isEqualTo("SUCCEEDED");
       assertThat(f.toolStatus(id)).isEqualTo("SUCCEEDED");
-      var messages = f.llm.requests.get(1).messages();
+      var messages = f.llm.requests.get(2).messages();
       String content = messages.get(messages.size() - 1).content();
       assertThat(content.length()).isLessThanOrEqualTo(4000);
       var root = AgentJson.read(context.getBean(ObjectMapper.class), content,
           com.fasterxml.jackson.databind.JsonNode.class);
-      assertThat(root.at("/data/coverage").asText()).isEqualTo("PARTIAL");
-      assertThat(root.at("/data/readMessageIds/0").asLong()).isEqualTo(804L);
-      assertThat(root.at("/refs/1/id").asLong()).isEqualTo(804L);
+      assertThat(root.at("/data/coverage/state").asText()).isEqualTo("COMPLETE");
+      assertThat(root.at("/data/coverage/processedCount").asInt()).isOne();
+      assertThat(root.at("/refs/1/id").asLong()).isEqualTo(803L);
       long denied = f.startRun("summarize_conversation",
           "{\"conversationId\":4,\"messageIds\":[803,900]}", "无法读取。");
       assertThat(f.toolStatus(denied)).isEqualTo("FAILED");
@@ -476,6 +505,13 @@ class ProductionApprovalMysqlTest {
       assertThat(f.count("wb_question_thread")).isZero();
       f.setUserRole(USER_MAIN, "OPS");
 
+      AgentViews.ApprovalResult confirmed = f.approvals.confirm(
+          staleOwner, approvalId, "req_restored_owner");
+      assertThat(confirmed.toolStatus()).isEqualTo(ToolCallStatus.SUCCEEDED);
+      assertThat(f.runStatus(runId)).isEqualTo("SUCCEEDED");
+      assertThat(f.count("wb_question_thread")).isEqualTo(1);
+      assertThat(f.auditCount(AuditAction.QUESTION_CREATED, "SUCCESS")).isEqualTo(1);
+
       // The async runtime reloads the run owner from the database before calling the model.
       long llmCallsBefore = f.llm.requestCount();
       f.setUserStatus(USER_MAIN, "DISABLED");
@@ -489,12 +525,6 @@ class ProductionApprovalMysqlTest {
       assertThat(f.llm.requestCount()).isEqualTo(llmCallsBefore);
       f.setUserStatus(USER_MAIN, "ACTIVE");
 
-      AgentViews.ApprovalResult confirmed = f.approvals.confirm(
-          staleOwner, approvalId, "req_restored_owner");
-      assertThat(confirmed.toolStatus()).isEqualTo(ToolCallStatus.SUCCEEDED);
-      assertThat(f.runStatus(runId)).isEqualTo("SUCCEEDED");
-      assertThat(f.count("wb_question_thread")).isEqualTo(1);
-      assertThat(f.auditCount(AuditAction.QUESTION_CREATED, "SUCCESS")).isEqualTo(1);
     });
   }
 

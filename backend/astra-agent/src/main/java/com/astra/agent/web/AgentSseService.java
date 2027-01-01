@@ -44,11 +44,16 @@ public class AgentSseService {
   }
 
   public void stream(long runId, int afterSeq, OutputStream out) {
+    stream(runId, afterSeq, out, () -> {});
+  }
+
+  void stream(long runId, int afterSeq, OutputStream out, Runnable authorize) {
     BlockingQueue<AgentTraceEvent> queue = new LinkedBlockingQueue<>();
     AgentEventBus.Subscription subscription = eventBus.subscribe(runId, queue::offer);
     try {
       int lastSeq = Math.max(0, afterSeq);
       List<AgentTraceEvent> replayed = traces.replay(runId, lastSeq);
+      authorize.run();
       for (AgentTraceEvent event : replayed) {
         if (event.seq() <= lastSeq) {
           continue;
@@ -63,6 +68,7 @@ public class AgentSseService {
         AgentTraceEvent event = queue.poll();
         while (event != null) {
           if (event.seq() > lastSeq) {
+            authorizeLive(event, authorize);
             writeFrame(out, event);
             lastSeq = event.seq();
             if (event.type() == AgentTraceType.RUN_FINISHED) {
@@ -82,6 +88,7 @@ public class AgentSseService {
             return;
           }
           if (tail.seq() > lastSeq) {
+            authorizeLive(tail, authorize);
             writeFrame(out, tail);
             lastSeq = tail.seq();
             if (tail.type() == AgentTraceType.RUN_FINISHED) {
@@ -97,6 +104,7 @@ public class AgentSseService {
           continue;
         }
         if (live.seq() > lastSeq) {
+          authorizeLive(live, authorize);
           writeFrame(out, live);
           lastSeq = live.seq();
           if (live.type() == AgentTraceType.RUN_FINISHED) {
@@ -104,12 +112,21 @@ public class AgentSseService {
           }
         }
       }
+    } catch (com.astra.common.error.BusinessException revoked) {
+      // Headers are committed. Close without sending the now inaccessible frame.
     } catch (InterruptedException ex) {
       Thread.currentThread().interrupt();
     } catch (IOException ex) {
       // Client disconnected; the run keeps executing and persists every event for replay.
     } finally {
       subscription.close();
+    }
+  }
+
+  private static void authorizeLive(AgentTraceEvent event, Runnable authorize) {
+    switch (event.type()) {
+      case TEXT_DELTA, TEXT, TOOL_CALL, TOOL_RESULT, APPROVAL_REQUIRED -> authorize.run();
+      default -> { }
     }
   }
 

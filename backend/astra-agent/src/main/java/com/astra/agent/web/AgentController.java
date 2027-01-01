@@ -119,7 +119,8 @@ public class AgentController {
     response.setHeader("X-Accel-Buffering", "no");
     try {
       response.flushBuffer();
-      sseService.stream(runId, afterSeq, response.getOutputStream());
+      sseService.stream(runId, afterSeq, response.getOutputStream(), () ->
+          chatService.requireOwnedRun(currentUsers.requireActive(actor.userId()), runId));
     } catch (IOException ignored) {
       // Client disconnected; the stream is replayable via afterSeq.
     }

@@ -14,17 +14,25 @@ analyze_event 和 draft_reply 的模型转录各限 4000 个 UTF-16 单元。长
 mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify
 ```
 
-## 有界会话摘要
+## Iter 3 运行与审批
 
-summarize_conversation 在当前用户可读的 conversationId 内查询。timeRange 为 1～365 天，按服务端时钟取 [当前时间减 N 天, 当前时间)，空窗不回退。messageIds 仅接受已知的内部消息 ID（1～50 项），去重后整批校验，缺失、不可见、跨会话统一拒绝。两种条件同时传入时取交集。limit 默认 60，上限 100。
+未指定 Skill 时模型可见六个工具，指定后仅可使用已启用 Skill 的白名单。`contextRefs` 省略时继承，`[]` 清空，非空时替换；运行按用户互斥。`GET /api/agent/runs/active` 返回本人活跃运行或 `null`。使用 `afterSeq` 重连；主动停止走 cancel。单实例启动时清理失去执行者的运行，保留等待本人处理的审批。
 
-工具记录 readMessageIds、readCount 和可见引用。单条正文最多 500 个 UTF-16 单元。模型侧按序列化后 4000 个 UTF-16 单元计，优先保留已读 ID 和最近的完整条目及对应 refs，必要时缩短首条正文并标记 contentTruncated。shownCount 是实际提供的正文条数，回答只能依据这些正文和引用。模型转录不改变数据库和 SSE 中的实际读取引用。
+写入可提交缺字段的提案。本人通过 `GET /api/agent/approvals/{approvalId}` 读取 `proposed`、`missingFields` 和到期时间。确认传 `{"arguments":{...}}` 的完整版本；省略请求体仅用于完整有效的原提案。批准版本与决定一起保存，执行时再次校验。确认后用工具状态判断业务结果；同参重放不重复写入，异参冲突。历史只展示脱敏摘要和变更字段名。
 
-- COMPLETE 表示指定范围内消息与正文均完整。显式 ID 模式只针对指定集合。
-- PARTIAL 表示常规查询触顶（无法确定是否还有数据）、显式集合超过 limit、正文被裁剪或模型预算不足。须说明只覆盖所示摘录，不估计未读总数。
-- EMPTY 表示范围内无可见消息，属于成功读取。不得擅自扩大窗口、猜测相邻 ID 或声称已读全会话。
+## 全文会话摘要
 
-当前没有稳定游标。ConversationSummaryTest 固定时钟为 2026-12-31，使用 1500 条 11 月合成消息验证 7/30 天空窗、365 天部分覆盖、转义和引用。ProductionApprovalMysqlTest 在容器中复核真实 Core 裁剪与工具结果回读。
+`summarize_conversation` 一次只处理一个可读 `conversationId`。`range` 默认北京时间 `TODAY`，另支持 `YESTERDAY`、`LAST_7_DAYS`、`LAST_30_DAYS`、`DATE_RANGE`（`fromDate` 和 `toDate` 均含当天）、`ALL`。指定 `messageIds` 时独立按集合读取，去重、整批验证可见性和会话归属。`limit` 仅控制分页大小（1～100）。分页沿用 Core 不透明游标，读完后按时间、ID 升序处理。空窗不扩查。
+
+`status.progress` 报告 READ、MAP、REDUCE、FINAL。按 UTF-8 字节保守估算输入上限，扣除指令、封装与输出预算后拆分全文。内部请求禁用工具；逐批验证来源，归并仅能引用子批次的有效来源。`tool_result.coverage` 记录 COMPLETE、EMPTY 或 PARTIAL；部分结果不触发写入。每批在输出前发生瞬时错误最多重试一次。单次摘要串行归并，独立执行池最多两个线程、队列容量 8。
+
+`astra.agent` 的模块默认值：`max-steps=16`（含最终回答）、`run-timeout-seconds=120`、`summary-timeout-seconds=900`、`summary-context-tokens=8192`、`summary-max-calls=2048`。审批等待独立计时 10 分钟。部署时核对应用层覆盖值和模型容量。`FullSummaryTest` 采用 4096 上下文的固定 2026-11 夹具，按 Stub 收到的请求重组 1,500 条正文并逐级检查归并关系；`ConversationSummaryTest` 覆盖快照、时间窗、断线、取消、撤权和累计预算。
+
+### 联调前置条件
+
+- 公共快照与 Flyway 需提供 `agent_tool_approval.approved_arguments`。容器测试只在隔离测试库缺列时补齐；该夹具不能替代公共迁移验收。
+- 范围读取依赖 #54 的 `MessageQuery.visiblePage`。旧 Core 缺少该方法时停止并标记部分覆盖，不回退到最近 N 条。指定消息继续使用 `findVisible`。
+- `query_workbench` 等待 #52 的公开签名和 #56 可见性联调。当前 `QueryWorkbenchTool.Query` 仅有测试替身，生产缺少适配器时返回查询不可用。可信引用来自服务端 `tool_result.refs`，任务引用必须带可见父事件。
 
 ## 连续失败的终止条件
 
@@ -32,4 +40,4 @@ summarize_conversation 在当前用户可读的 conversationId 内查询。timeR
 
 第三次 tool_result 后检查取消与超时，再在运行锁和事务内条件更新 RUNNING → FAILED、记录审计和轨迹。error 的 code 为 INTERNAL_ERROR，retryable 为 false，message 和历史 run.errorMessage 均为「工具重复失败，已停止执行」。run_finished 的 status 为 FAILED，errorCode 为 INTERNAL_ERROR。模型上游失败统一提示「模型服务暂时不可用」，不透传第三方报错。
 
-AgentRuntimeTest、AgentSseTest 和 ProductionApprovalMysqlTest 覆盖失败恢复、提前停止、实时与回放轨迹及数据库回读。稳定游标未批准，推进场景使用不同的已知可见消息批次验证。
+AgentRuntimeTest、AgentSseTest 和 ProductionApprovalMysqlTest 覆盖失败恢复、提前停止、实时与回放轨迹及数据库回读。

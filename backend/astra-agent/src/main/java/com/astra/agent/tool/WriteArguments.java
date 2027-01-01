@@ -28,7 +28,7 @@ public final class WriteArguments {
     Map<String, Object> result = new LinkedHashMap<>();
     args.forEach((key, raw) -> {
       Object value = raw instanceof String s ? s.strip() : raw;
-      if (value == null || ("dueText".equals(key) && "".equals(value))) return;
+      if (value == null) return;
       if (key.equals("sourceMessageIds")) {
         value = List.copyOf(new TreeSet<>(ToolArgs.optLongList(args, key)));
       } else if (value instanceof Number n) {

@@ -52,6 +52,82 @@ class Iter3AgentTest {
   }
 
   @Test
+  void eventStillVisibleDoesNotRevealRevokedEvidenceInHistory() {
+    var h = new AgentTestHarness();
+    var actor = h.core.requireCurrent();
+    var session = h.newSession("事件", List.of(new AgentContextRef(EVENT, 2)));
+    h.llm.enqueueToolCall("analyze", "analyze_event", "{\"eventId\":2}");
+    h.llm.enqueueText("证据的旧结论");
+    long id = h.startRun(session.id(), "分析").runId();
+    assertThat(h.run(id).status()).isEqualTo(AgentRunStatus.SUCCEEDED);
+    var e = h.workbench.events.get(2L);
+    h.workbench.events.put(2L, new com.astra.workbench.api.WorkbenchQueryService.Event(
+        e.id(), e.code(), e.title(), "", "", e.questions(), e.tasks(), List.of(803L)));
+    assertThatThrownBy(() -> h.chatService.requireOwnedRun(actor, id)).isInstanceOf(BusinessException.class);
+    assertThat(h.chatService.getSessionDetail(actor, session.id(), null).toString())
+        .doesNotContain("证据的旧结论");
+    h.llm.enqueueText("重新分析");
+    h.startRun(session.id(), "重新分析");
+    assertThat(h.llm.requests.get(2).messages().toString()).doesNotContain("证据的旧结论");
+  }
+
+  @Test
+  void replayOfPreviousDecisionCannotResumeNewApproval() {
+    var h = new AgentTestHarness();
+    var actor = h.core.requireCurrent();
+    h.llm.enqueueToolCall("one", "create_task", "{}");
+    h.llm.enqueueToolCall("two", "create_task", "{}");
+    h.llm.enqueueText("完成");
+    long id = h.startRun(h.newSession().id(), "两个任务").runId();
+    var first = h.approvals.findByToolCallId(h.toolCalls.findByRunId(id).get(0).id()).orElseThrow();
+    var params = Map.<String, Object>of("eventId", 2, "text", "甲", "sourceMessageIds", List.of());
+    h.approvalService.confirm(actor, first.id(), params, "first");
+    h.approvalService.confirm(actor, first.id(), params, "retry");
+    assertThat(h.run(id).status()).isEqualTo(AgentRunStatus.WAITING_APPROVAL);
+    assertThat(h.llm.callCount()).isEqualTo(2);
+    var second = h.approvals.findByToolCallId(h.toolCalls.findByRunId(id).get(1).id()).orElseThrow();
+    h.approvalService.reject(actor, second.id(), null, "reject");
+    assertThat(h.workbench.taskCreates).hasSize(1);
+    assertThat(h.run(id).status()).isEqualTo(AgentRunStatus.SUCCEEDED);
+  }
+
+  @Test
+  void finalAnswerCountsAgainstSixteenStepsIncludingBeforeApproval() {
+    for (int reads : List.of(14, 15)) {
+      var h = new AgentTestHarness();
+      var actor = h.core.requireCurrent();
+      h.properties.setMaxSteps(99);
+      for (int i = 0; i < reads; i++) {
+        h.llm.enqueueToolCall("read" + i, "query_workbench", "{\"type\":\"TASK\"}");
+      }
+      h.llm.enqueueToolCall("write", "create_task", "{}");
+      h.llm.enqueueText("回答");
+      long id = h.startRun(h.newSession().id(), "查询后提议任务").runId();
+      long call = h.toolCalls.findByRunId(id).get(reads).id();
+      h.approvalService.reject(actor, h.approvals.findByToolCallId(call).orElseThrow().id(), "", "reject");
+      assertThat(h.llm.callCount()).isEqualTo(16);
+      assertThat(h.run(id).stepCount()).isEqualTo(16);
+      assertThat(h.run(id).status()).isEqualTo(reads == 14 ? AgentRunStatus.SUCCEEDED : AgentRunStatus.FAILED);
+    }
+  }
+
+  @Test
+  void restartReleasesLostWorkerButKeepsPendingApproval() {
+    var h = new AgentTestHarness(task -> {});
+    var session = h.newSession();
+    var run = h.startRun(session.id(), "排队");
+    h.runtime.recoverInterruptedRuns();
+    assertThat(h.chatService.active(h.core.requireCurrent())).isNull();
+    assertThat(h.run(run.runId()).status()).isEqualTo(AgentRunStatus.FAILED);
+    var waiting = new AgentTestHarness();
+    waiting.llm.enqueueToolCall("pending", "create_question", "{}");
+    var paused = waiting.startRun(waiting.newSession().id(), "问题");
+    waiting.runtime.recoverInterruptedRuns();
+    assertThat(waiting.chatService.active(waiting.core.requireCurrent()).id()).isEqualTo(paused.runId());
+    assertThat(waiting.workbench.questionCreates).isEmpty();
+  }
+
+  @Test
   void missingTaskParametersPauseWithoutGuessing() {
     var h = new AgentTestHarness();
     h.llm.enqueueToolCall("task", "create_task", "{\"text\":\"处理\"}");
