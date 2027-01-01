@@ -28,7 +28,7 @@ const reason = computed(() => {
       <p>当前账号（{{ roleNames[auth.user.role] }}）无权访问此页面。<br />{{ reason }}</p>
       <div class="actions">
         <RouterLink class="primary" :to="auth.home">{{
-          auth.user.role === 'ADMIN' ? '前往系统管理' : '返回工作台'
+          auth.user.role === 'ADMIN' ? '前往系统管理' : '返回首页'
         }}</RouterLink>
         <button class="secondary" @click="$emit('logout')">退出登录</button>
       </div>

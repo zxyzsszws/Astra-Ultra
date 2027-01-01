@@ -62,7 +62,15 @@ for (const width of [1440, 1024]) {
         const { pathname, searchParams } = new URL(request.url())
         const ok = (data: unknown) =>
           route.fulfill({ json: { code: 'OK', message: '成功', requestId: 'test', data } })
+        if (!pathname.startsWith('/api/')) return route.fallback()
+        if (request.headers().authorization !== 'Bearer synthetic') {
+          if (pathname.startsWith('/api/agent/')) {
+            if (pathname === '/api/agent/runs/active') return ok(null)
+            if (pathname === '/api/agent/sessions') return ok({ items: [], page: 1, pageSize: 20, total: 0 })
+          }
+        }
         expect(request.headers().authorization).toBe('Bearer synthetic')
+        if (pathname === '/api/agent/runs/active') return ok(null)
         if (pathname === '/api/auth/me') return ok(viewer)
         if (pathname === '/api/directory/departments')
           return ok([
@@ -170,8 +178,7 @@ for (const width of [1440, 1024]) {
       await expect(page.locator('.rows [aria-pressed="true"] strong')).toHaveText('林昕')
       await expect(room.getByLabel('消息内容')).toBeEnabled()
       await capture('direct')
-      await room.getByRole('button', { name: 'AI 总结' }).click()
-      await expect(page.getByRole('button', { name: /移除会话/ })).toContainText('林昕')
+      await expect(room.getByRole('button', { name: 'AI 总结' })).toHaveCount(0)
       expect(writes).toEqual([12, 12])
       expect(errors).toEqual([])
     },

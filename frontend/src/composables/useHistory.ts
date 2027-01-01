@@ -326,7 +326,7 @@ export function useHistory(conversationId: Source<number>, options: UseHistoryOp
   async function locate(messageId: number, query?: GetMessageContextQuery): Promise<Message | undefined> {
     const currentId = id()
     const cached = messages.value.find((row) => row.id === messageId)
-    if (cached) return cached.conversationId === currentId ? cached : undefined
+    if (cached && cached.conversationId !== currentId) return undefined
     if (!validConversationId(currentId) || !Number.isSafeInteger(messageId) || messageId <= 0)
       return undefined
     const generation = activeGeneration
@@ -400,7 +400,7 @@ export function useHistory(conversationId: Source<number>, options: UseHistoryOp
       onError: () => {
         if (isCurrentSession(generation, currentId, currentToken)) connected.value = false
       },
-    })
+    }, { sharedKey: 'chat' })
   }
 
   function stop() {

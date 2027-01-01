@@ -57,6 +57,9 @@ for (const width of [1440, 1024]) {
       expect(req.method()).toBe('GET')
       expect(req.headers().authorization).toBe('Bearer synthetic')
       if (path === '/api/auth/me') return ok({ ...admin, role })
+      if (role === 'OPS' && path === '/api/conversations') return ok({ items:[], page:1, pageSize:20, total:0 })
+      if (role === 'OPS' && path === '/api/chat/stream') return route.fulfill({ contentType:'text/event-stream',body:': heartbeat\n\n' })
+      if (role === 'OPS' && path === '/api/agent/runs/active') return ok(null)
       if (path === '/api/admin/users') {
         expect(query.get('q')).toBe('林晓宁')
         return ok({

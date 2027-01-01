@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { ApiError } from '../api/client'
@@ -158,6 +158,27 @@ watch(search, value => {
 onMounted(() => {
   searchInput.value = search.value
   void loadDepartments()
+})
+let cached = false
+onDeactivated(() => {
+  cached = true
+  clearTimeout(searchTimer)
+  actionRequest?.abort()
+  listRequest?.abort()
+  departmentRequest?.abort()
+  users.value = undefined
+  groups.value = undefined
+  departments.value = []
+  groupCount.value = undefined
+  selectedUserId.value = undefined
+})
+onActivated(() => {
+  if (!cached) return
+  cached = false
+  void loadDepartments()
+  if (searchInput.value.trim() !== search.value) {
+    void router.replace({ path: '/directory', query: routeQuery({ q: searchInput.value.trim() || undefined, page: undefined }) })
+  } else void loadList()
 })
 onBeforeUnmount(() => {
   departmentRequest?.abort()

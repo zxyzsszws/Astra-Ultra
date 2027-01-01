@@ -107,11 +107,17 @@ afterEach(() => {
 })
 
 describe('MessageComposer', () => {
-  it('opens aligned member columns only by typing and supports keyboard filtering', async () => {
+  it('opens aligned member columns from the button or by typing and supports keyboard filtering', async () => {
     const bob = { ...alice, id: 11, name: '张伟平', position: '运营分析师' }
     const wrapper = mountComposer({ conversation: { ...conversation, members: [...conversation.members, bob] } })
     const textarea = wrapper.get('textarea')
-    expect(wrapper.findAll('.composer-row button').map(button => button.text())).toEqual(['发送'])
+    expect(wrapper.findAll('.composer-row button').map(button => button.text())).toEqual(['@', '发送'])
+    await wrapper.get('[aria-label="提及会话成员"]').trigger('click')
+    await flushPromises()
+    expect(textarea.element.value).toBe('@')
+    expect(wrapper.find('[role=listbox]').exists()).toBe(true)
+    await textarea.trigger('keydown', { key: 'Escape' })
+    await textarea.setValue('')
     await textarea.setValue('@')
     const menu = wrapper.get('.textarea-wrap > .mention-menu')
     expect(menu.findAll('.member-name').map(node => node.text())).toEqual(['李敏', '张伟平'])

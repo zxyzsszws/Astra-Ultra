@@ -46,6 +46,7 @@ const conversation = {
   memberCount: 12,
   lastMessage: null,
   hasMention: false,
+  canSend: true,
 } satisfies Schemas['ConversationSummary']
 
 const direct = {
@@ -167,6 +168,7 @@ describe('WorkbenchReply', () => {
         name: '',
         members: [user, { ...user, id: 9, account: 'U009', name: '李敏' } as Schemas['UserSummary']],
         visibleMessageCount: 0,
+        canSend: true,
       })
     await open({ useMockConversationPages: true })
     expect(conversationDetail).not.toHaveBeenCalled()

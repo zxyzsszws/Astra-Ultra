@@ -111,7 +111,7 @@ async function login(account = 'LIVE011', disabled = false) {
     return
   }
   expect(result.status()).toBe(200)
-  await page.waitForURL(account === 'LIVE013' ? '**/admin/users' : '**/work')
+  await page.waitForURL(account === 'LIVE013' ? '**/admin/users' : '**/messages')
   await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
 }
 async function configure() {

@@ -16,6 +16,16 @@ export type AgentTraceEvent = Schemas['AgentTraceEvent']
 export type AgentSessionPageQuery = NonNullable<
   operations['listAgentSessions']['parameters']['query']
 >
+export type MessageCandidateQuery = NonNullable<operations['listMessageCandidates']['parameters']['query']>
+export type WorkbenchCandidateQuery = operations['listWorkbenchCandidates']['parameters']['query']
+export type AgentCandidate = Schemas['CandidateResponse']['data']['items'][number]
+export type CandidatePage = {
+  page: number
+  pageSize: number
+  total: number
+  items: AgentCandidate[]
+}
+export type EventOverview = Schemas['EventOverview']
 
 function isSafeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value)
@@ -116,11 +126,41 @@ export function isAgentRunSummary(value: unknown): value is AgentRunSummary {
 
 function isToolName(value: unknown): value is Schemas['ToolName'] {
   return (
+    value === 'query_workbench' ||
     value === 'analyze_event' ||
     value === 'summarize_conversation' ||
     value === 'draft_reply' ||
     value === 'create_question' ||
     value === 'create_task'
+  )
+}
+
+function isSummaryProgress(value: unknown): value is Schemas['SummaryProgress'] {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ['toolCallId', 'phase', 'readCount', 'processedCount', 'totalCount', 'completedBatches', 'totalBatches']) &&
+    isPositiveInteger(value.toolCallId) &&
+    (value.phase === 'READ' || value.phase === 'MAP' || value.phase === 'REDUCE' || value.phase === 'FINAL') &&
+    isNonNegativeInteger(value.readCount) &&
+    isNonNegativeInteger(value.processedCount) &&
+    (value.totalCount === undefined || isNonNegativeInteger(value.totalCount)) &&
+    (value.completedBatches === undefined || isNonNegativeInteger(value.completedBatches)) &&
+    (value.totalBatches === undefined || isNonNegativeInteger(value.totalBatches))
+  )
+}
+
+function isSummaryCoverage(value: unknown): value is Schemas['SummaryCoverage'] {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ['scope', 'fromInclusive', 'toExclusive', 'state', 'readCount', 'processedCount', 'totalCount', 'reason']) &&
+    (value.scope === 'DATE_RANGE' || value.scope === 'SELECTED' || value.scope === 'ALL') &&
+    (value.fromInclusive === undefined || isString(value.fromInclusive)) &&
+    (value.toExclusive === undefined || isString(value.toExclusive)) &&
+    (value.state === 'COMPLETE' || value.state === 'PARTIAL' || value.state === 'EMPTY') &&
+    isNonNegativeInteger(value.readCount) &&
+    isNonNegativeInteger(value.processedCount) &&
+    (value.totalCount === undefined || isNonNegativeInteger(value.totalCount)) &&
+    (value.reason === undefined || isString(value.reason))
   )
 }
 
@@ -166,6 +206,7 @@ function isAgentToolCall(value: unknown): value is Schemas['AgentToolCall'] {
       'expiresAt',
       'startedAt',
       'endedAt',
+      'changedFields',
     ]) &&
     isPositiveInteger(value.id) &&
     isToolName(value.toolName) &&
@@ -176,7 +217,8 @@ function isAgentToolCall(value: unknown): value is Schemas['AgentToolCall'] {
     (value.approvalId === null || isPositiveInteger(value.approvalId)) &&
     (value.expiresAt === null || isString(value.expiresAt)) &&
     (value.startedAt === null || isString(value.startedAt)) &&
-    (value.endedAt === null || isString(value.endedAt))
+    (value.endedAt === null || isString(value.endedAt)) &&
+    (value.changedFields === undefined || (Array.isArray(value.changedFields) && value.changedFields.every(isString)))
   )
 }
 
@@ -239,12 +281,13 @@ export function isAgentTraceEvent(value: unknown): value is AgentTraceEvent {
       )
     }
     case 'status': {
-      if (!isTraceEnvelope(value, value.type) || !hasOnlyKeys(value.payload, ['status', 'message'])) {
+      if (!isTraceEnvelope(value, value.type) || !hasOnlyKeys(value.payload, ['status', 'message', 'progress'])) {
         return false
       }
       return (
         isString(value.payload.status) &&
-        (value.payload.message === undefined || isString(value.payload.message))
+        (value.payload.message === undefined || isString(value.payload.message)) &&
+        (value.payload.progress === undefined || isSummaryProgress(value.payload.progress))
       )
     }
     case 'text_delta': {
@@ -275,13 +318,14 @@ export function isAgentTraceEvent(value: unknown): value is AgentTraceEvent {
     case 'tool_result': {
       return (
         isTraceEnvelope(value, value.type) &&
-        hasOnlyKeys(value.payload, ['toolCallId', 'toolName', 'status', 'resultSummary', 'refs']) &&
+        hasOnlyKeys(value.payload, ['toolCallId', 'toolName', 'status', 'resultSummary', 'refs', 'coverage']) &&
         isPositiveInteger(value.payload.toolCallId) &&
         isToolName(value.payload.toolName) &&
         isToolCallStatus(value.payload.status) &&
         isString(value.payload.resultSummary) &&
         (value.payload.refs === undefined ||
-          (Array.isArray(value.payload.refs) && value.payload.refs.every(isToolReference)))
+          (Array.isArray(value.payload.refs) && value.payload.refs.every(isToolReference))) &&
+        (value.payload.coverage === undefined || isSummaryCoverage(value.payload.coverage))
       )
     }
     case 'approval_required': {
@@ -341,6 +385,59 @@ export function isAgentSessionPage(value: unknown): value is AgentSessionPage {
   )
 }
 
+function isCandidate(value: unknown): value is AgentCandidate {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ['type', 'id', 'code', 'label', 'eventId', 'conversationId', 'conversationName', 'senderName', 'sentAt']) &&
+    (value.type === 'EVENT' || value.type === 'QUESTION' || value.type === 'MESSAGE') &&
+    isPositiveInteger(value.id) &&
+    isString(value.code) &&
+    isString(value.label) &&
+    (value.eventId === undefined || isPositiveInteger(value.eventId)) &&
+    (value.conversationId === undefined || isPositiveInteger(value.conversationId)) &&
+    (value.conversationName === undefined || isString(value.conversationName)) &&
+    (value.senderName === undefined || isString(value.senderName)) &&
+    (value.sentAt === undefined || isString(value.sentAt))
+  )
+}
+
+export function isCandidatePage(value: unknown): value is CandidatePage {
+  return (
+    isRecord(value) &&
+    isPositiveInteger(value.page) &&
+    isPositiveInteger(value.pageSize) &&
+    isNonNegativeInteger(value.total) &&
+    Array.isArray(value.items) &&
+    value.items.every(isCandidate)
+  )
+}
+
+function isEventOverview(value: unknown): value is EventOverview {
+  return (
+    isRecord(value) &&
+    isPositiveInteger(value.eventId) &&
+    isString(value.code) &&
+    isString(value.title) &&
+    (value.conversationName === undefined || isString(value.conversationName)) &&
+    isString(value.ownerName) &&
+    isString(value.progressSummary) &&
+    isString(value.nextStep) &&
+    isString(value.updatedAt) &&
+    isNonNegativeInteger(value.questionCount) &&
+    isNonNegativeInteger(value.replyCount) &&
+    isNonNegativeInteger(value.taskCount) &&
+    isNonNegativeInteger(value.completedTaskCount) &&
+    Array.isArray(value.awaitingReply) &&
+    value.awaitingReply.every(
+      (item) => isRecord(item) && isPositiveInteger(item.id) && isString(item.title),
+    )
+  )
+}
+
+function isEventOverviewList(value: unknown): value is EventOverview[] {
+  return Array.isArray(value) && value.every(isEventOverview)
+}
+
 export function isAgentSessionDetail(value: unknown): value is AgentSessionDetail {
   if (!isRecord(value)) return false
   const session = value.session
@@ -385,19 +482,6 @@ export function isRunCreated(value: unknown): value is RunCreated {
     isPositiveInteger(value.runId) &&
     isPositiveInteger(value.userMessageId) &&
     isPositiveInteger(value.sessionId)
-  )
-}
-
-export function isApprovalResult(value: unknown): value is ApprovalResult {
-  return (
-    isRecord(value) &&
-    isPositiveInteger(value.approvalId) &&
-    isPositiveInteger(value.toolCallId) &&
-    isApprovalDecision(value.decision) &&
-    isToolCallStatus(value.toolStatus) &&
-    isString(value.decidedAt) &&
-    isString(value.expiresAt) &&
-    (value.message === undefined || isString(value.message))
   )
 }
 
@@ -513,20 +597,66 @@ export function cancel(token: string, runId: number, signal?: AbortSignal): Prom
   )
 }
 
-export function decide(
-  token: string,
-  approvalId: number,
-  approve: boolean,
-  signal?: AbortSignal,
-): Promise<ApprovalResult> {
-  return request<ApprovalResult>(
+export function active(token: string, signal?: AbortSignal): Promise<AgentRunSummary | null> {
+  return request<AgentRunSummary | null>(
     {
-      method: 'POST',
-      url: `/agent/approvals/${approvalId}/${approve ? 'confirm' : 'reject'}`,
+      method: 'GET',
+      url: '/agent/runs/active',
       headers: authHeaders(token),
       signal,
     },
-    isApprovalResult,
+    (value): value is AgentRunSummary | null => value === null || isAgentRunSummary(value),
+  )
+}
+
+export function candidates(
+  token: string,
+  params: MessageCandidateQuery,
+  signal?: AbortSignal,
+): Promise<CandidatePage> {
+  return request<CandidatePage>(
+    {
+      method: 'GET',
+      url: '/messages/candidates',
+      headers: authHeaders(token),
+      params,
+      signal,
+    },
+    isCandidatePage,
+  )
+}
+
+export function workbenchCandidates(
+  token: string,
+  params: WorkbenchCandidateQuery,
+  signal?: AbortSignal,
+): Promise<CandidatePage> {
+  return request<CandidatePage>(
+    {
+      method: 'GET',
+      url: '/workbench/candidates',
+      headers: authHeaders(token),
+      params,
+      signal,
+    },
+    isCandidatePage,
+  )
+}
+
+export function eventOverviews(
+  token: string,
+  eventIds: number[],
+  signal?: AbortSignal,
+): Promise<EventOverview[]> {
+  return request<EventOverview[]>(
+    {
+      method: 'GET',
+      url: '/workbench/events/overviews',
+      headers: authHeaders(token),
+      params: { eventIds: eventIds.join(',') },
+      signal,
+    },
+    isEventOverviewList,
   )
 }
 
@@ -538,5 +668,8 @@ export const agentApi = {
   start,
   run,
   cancel,
-  decide,
+  active,
+  candidates,
+  workbenchCandidates,
+  eventOverviews,
 }

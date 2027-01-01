@@ -25,6 +25,8 @@ export interface ChatStreamOptions {
   eventSource?: typeof fetchEventSource
   retryDelayMs?: number
   maxRetryDelayMs?: number
+  /** Share one authenticated stream between cached tabs/rooms. */
+  sharedKey?: string
 }
 
 export interface ChatStreamHandle {
@@ -97,7 +99,22 @@ function isEventStream(response: Response): boolean {
  * Opens the authenticated chat notification stream. The stream carries hints only;
  * callers must fetch message history via afterId and deduplicate by message id.
  */
+/**
+ * Open a chat stream.  A sharedKey opts into a small in-process multiplexer so
+ * cached message tabs and source-message readers do not create one SSE socket
+ * per component.  The default remains an independent stream for callers that
+ * need an isolated test/client lifecycle.
+ */
 export function startChatStream(
+  token: string,
+  handlers: ChatStreamHandlers,
+  options: ChatStreamOptions = {},
+): ChatStreamHandle {
+  if (options.sharedKey) return startSharedChatStream(token, handlers, options)
+  return openChatStream(token, handlers, options)
+}
+
+function openChatStream(
   token: string,
   handlers: ChatStreamHandlers,
   options: ChatStreamOptions = {},
@@ -216,5 +233,79 @@ export function startChatStream(
     start()
   }
 
+  return { done, close }
+}
+
+type SharedSubscriber = {
+  handlers: ChatStreamHandlers
+  closed: boolean
+  resolveDone: () => void
+  done: Promise<void>
+}
+
+type SharedEntry = {
+  subscribers: Set<SharedSubscriber>
+  stream: ChatStreamHandle
+}
+
+const sharedStreams = new Map<string, SharedEntry>()
+
+function startSharedChatStream(
+  token: string,
+  handlers: ChatStreamHandlers,
+  options: ChatStreamOptions,
+): ChatStreamHandle {
+  const key = `${options.sharedKey}:${token}`
+  const existing = sharedStreams.get(key)
+  let entry = existing
+  if (!entry) {
+    const subscribers = new Set<SharedSubscriber>()
+    const dispatch = <K extends keyof ChatStreamHandlers>(name: K, value?: Parameters<NonNullable<ChatStreamHandlers[K]>>[0]) => {
+      for (const subscriber of [...subscribers]) {
+        if (subscriber.closed) continue
+        const callback = subscriber.handlers[name]
+        if (typeof callback === 'function') (callback as (arg?: unknown) => void)(value)
+      }
+    }
+    const stream = openChatStream(
+      token,
+      {
+        onEvent: (event) => dispatch('onEvent', event),
+        onReconnect: () => dispatch('onReconnect'),
+        onDisconnected: () => dispatch('onDisconnected'),
+        onError: (error) => dispatch('onError', error),
+        onForbidden: () => dispatch('onForbidden'),
+      },
+      { ...options, sharedKey: undefined },
+    )
+    entry = { subscribers, stream }
+    sharedStreams.set(key, entry)
+    void stream.done.then(() => {
+      if (sharedStreams.get(key) !== entry) return
+      sharedStreams.delete(key)
+      for (const subscriber of subscribers) {
+        subscriber.closed = true
+        subscriber.resolveDone()
+      }
+      subscribers.clear()
+    })
+  }
+
+  let resolveDone!: () => void
+  const done = new Promise<void>((resolve) => {
+    resolveDone = resolve
+  })
+  const subscriber: SharedSubscriber = { handlers, closed: false, resolveDone, done }
+  entry.subscribers.add(subscriber)
+  const close = () => {
+    if (subscriber.closed) return
+    subscriber.closed = true
+    entry?.subscribers.delete(subscriber)
+    subscriber.resolveDone()
+    if (entry && entry.subscribers.size === 0) {
+      if (sharedStreams.get(key) === entry) sharedStreams.delete(key)
+      entry.stream.close()
+    }
+  }
   return { done, close }
 }

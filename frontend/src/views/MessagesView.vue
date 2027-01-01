@@ -3,12 +3,14 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { api, ApiError, type ConversationPage, type ListConversationsQuery } from '../api/client'
+import { getMessageContext } from '../api/history'
 import type { components } from '../api/generated'
 import { useAuth } from '../stores/auth'
 import AppIcon from '../components/AppIcon.vue'
 import ConversationRoom from '../components/ConversationRoom.vue'
 import { startChatStream } from '../sse/chat'
 import { conversationName } from '../utils/conversationName'
+import { dropPrefix } from '../stores/sessionState'
 
 const auth = useAuth()
 const route = useRoute()
@@ -41,13 +43,42 @@ const pageQuery = computed(() => ({
   ...params(filter.value, q.value),
   ...(page.value === 1 ? {} : { page: page.value }),
 }))
+const anchorMessageId = computed(() => {
+  const raw = route.query.messageId ?? route.query.mid
+  const value = typeof raw === 'string' && /^[1-9]\d*$/.test(raw) ? Number(raw) : 0
+  return value && Number.isSafeInteger(value) ? value : undefined
+})
+const fromPath = computed(() => {
+  const value = typeof route.query.from === 'string' ? route.query.from : ''
+  if (!value.startsWith('/')) return undefined
+  try {
+    const decoded = decodeURIComponent(value)
+    if (!decoded.startsWith('/work')) return undefined
+    const resolved = router.resolve(decoded)
+    return resolved.name === 'missing' || !resolved.matched.length ? undefined : resolved.fullPath
+  } catch {
+    return undefined
+  }
+})
+const isDetail = computed(() => route.query.cid != null || anchorMessageId.value !== undefined)
 const result = ref<ConversationPage>()
 const failure = ref('')
+const anchorFailure = ref('')
 const busy = ref(false)
 const selectedId = ref<number>()
-const selectedSummary = computed(() => result.value?.items.find(row => row.id === selectedId.value))
+const anchorSummary = ref<ConversationPage['items'][number]>()
+const anchorConversationId = ref<number>()
+const selectedSummary = computed(
+  () => result.value?.items.find(row => row.id === selectedId.value) ??
+    (anchorConversationId.value === selectedId.value ? anchorSummary.value : undefined),
+)
+const room = ref<InstanceType<typeof ConversationRoom>>()
 function select() {
   if (failure.value) return
+  if (anchorMessageId.value !== undefined && route.query.cid == null) {
+    selectedId.value = anchorFailure.value ? undefined : anchorConversationId.value
+    return
+  }
   const cid = route.query.cid
   const numeric = typeof cid === 'string' && /^[1-9]\d*$/.test(cid) ? Number(cid) : 0
   selectedId.value =
@@ -57,8 +88,9 @@ function select() {
         ? numeric
         : result.value?.items.find((row) => row.code === cid)?.id
 }
-watch(() => route.query.cid, select)
+watch([() => route.query.cid, anchorMessageId, anchorFailure, anchorConversationId], select)
 let request: AbortController | undefined
+let anchorRequest: AbortController | undefined
 let debounce: ReturnType<typeof setTimeout> | undefined
 function apply(key: Filter) {
   clearTimeout(debounce)
@@ -82,10 +114,39 @@ async function load(silent = false) {
     failure.value = ''
     result.value = undefined
     counts.value = {}
+    anchorFailure.value = ''
+    anchorConversationId.value = undefined
+    anchorSummary.value = undefined
     select()
   }
   const active = filter.value
   try {
+    if (anchorMessageId.value !== undefined && route.query.cid == null) {
+      anchorRequest?.abort()
+      anchorRequest = new AbortController()
+      try {
+        const context = await getMessageContext(token, anchorMessageId.value, { before: 0, after: 0 }, signal)
+        if (signal.aborted || token !== auth.token) return
+        anchorConversationId.value = context.conversation.id
+        anchorSummary.value = context.conversation
+        select()
+      } catch (error) {
+        if (signal.aborted || token !== auth.token) return
+        if (error instanceof ApiError && error.status === 401) {
+          auth.clear()
+          if (router.currentRoute.value.path === '/messages')
+            await router.replace({ name: 'login', query: { reason: 'expired' } })
+          return
+        }
+        if (error instanceof ApiError && [403, 404].includes(error.status)) {
+          anchorFailure.value = '无法查看该消息，消息不存在或当前账号无权查看。'
+          select()
+        } else {
+          anchorFailure.value = '消息定位失败，请稍后重试。'
+          select()
+        }
+      }
+    }
     const data = await api.conversations(
       token,
       { ...params(active, q.value), page: page.value, pageSize: 20 },
@@ -93,7 +154,8 @@ async function load(silent = false) {
     )
     if (signal.aborted || token !== auth.token) return
     if (!data.items.length && page.value > 1) {
-      await router.replace({ path: '/messages', query: params(active, q.value) })
+      if (router.currentRoute.value.path === '/messages')
+        await router.replace({ path: '/messages', query: params(active, q.value) })
       return
     }
     result.value = data
@@ -113,9 +175,16 @@ async function load(silent = false) {
     }
   } catch (error) {
     if (signal.aborted || token !== auth.token) return
+    if (anchorMessageId.value !== undefined && route.query.cid == null && !failure.value) {
+      if (error instanceof ApiError && [403, 404].includes(error.status)) {
+        anchorFailure.value = '无法查看该消息，消息不存在或当前账号无权查看。'
+        select()
+      }
+    }
     if (error instanceof ApiError && error.status === 401) {
       auth.clear()
-      await router.replace({ name: 'login', query: { reason: 'expired' } })
+      if (router.currentRoute.value.path === '/messages')
+        await router.replace({ name: 'login', query: { reason: 'expired' } })
     } else if (error instanceof ApiError && error.status === 403) {
       deny()
     } else if (!silent) failure.value = '会话加载失败，请稍后重试。'
@@ -124,7 +193,7 @@ async function load(silent = false) {
   }
 }
 watch(
-  [page, filter, q],
+  [page, filter, q, anchorMessageId, () => route.query.cid],
   () => {
     clearTimeout(debounce)
     search.value = q.value
@@ -142,6 +211,9 @@ function deny() {
   selectedId.value = undefined
   result.value = undefined
   counts.value = {}
+  anchorFailure.value = ''
+  anchorConversationId.value = undefined
+  dropPrefix('chat:')
 }
 function refresh() {
   clearTimeout(refreshTimer)
@@ -158,10 +230,25 @@ watch(
       onEvent: refresh,
       onReconnect: refresh,
       onForbidden: deny,
-    })
+    }, { sharedKey: 'chat' })
     cleanup(() => subscription.close())
   },
   { immediate: true },
+)
+// BusinessShell keeps the pinned messages page mounted with v-show, so Vue's
+// activation hooks do not mark a tab re-entry. Revalidate only at a global
+// route boundary; the local frozen route watcher handles query changes.
+watch(
+  () => router.currentRoute.value.path,
+  (next, previous) => {
+    if (next !== '/messages') {
+      clearTimeout(debounce)
+      return
+    }
+    if (previous === '/messages' || !auth.token) return
+    void load(true)
+    void room.value?.revalidate()
+  },
 )
 function sent(message: components['schemas']['Message']) {
   const rows = result.value?.items
@@ -176,6 +263,7 @@ function sent(message: components['schemas']['Message']) {
 }
 onBeforeUnmount(() => {
   request?.abort()
+  anchorRequest?.abort()
   clearTimeout(debounce)
   clearTimeout(refreshTimer)
 })
@@ -193,7 +281,7 @@ function timeLabel(value: string) {
 </script>
 
 <template>
-  <div class="messages" :class="{ detail: route.query.cid != null }" :aria-busy="busy">
+  <div class="messages" :class="{ detail: isDetail }" :aria-busy="busy">
     <section class="list" aria-label="会话列表">
       <header>
         <h1>消息</h1>
@@ -205,7 +293,7 @@ function timeLabel(value: string) {
           v-model="search"
           maxlength="100"
           type="search"
-          placeholder="搜索会话名称、编号或最近消息"
+          placeholder="搜索会话" title="搜索会话名称、编号或最近消息"
           aria-label="搜索会话"
           @input="schedule"
         />
@@ -272,18 +360,20 @@ function timeLabel(value: string) {
 
     <ConversationRoom
       v-if="selectedId"
+      ref="room"
       :id="selectedId"
       :summary="selectedSummary"
-      :anchor-id="Number(route.query.mid) || undefined"
+      :anchor-id="anchorMessageId"
       :back-query="pageQuery"
+      :back-path="fromPath"
       @updated="refresh"
       @forbidden="deny"
       @sent="sent"
     />
     <section v-else class="center-state">
       <AppIcon name="messages" class="state-icon" />
-      <p>{{ busy ? '正在加载会话…' : '选择一个会话查看消息' }}</p>
-      <RouterLink v-if="route.query.cid" class="secondary" to="/messages">返回会话列表</RouterLink>
+      <p>{{ busy ? '正在加载会话…' : anchorFailure || '选择一个会话查看消息' }}</p>
+      <RouterLink v-if="route.query.cid || anchorMessageId" class="secondary" to="/messages">返回会话列表</RouterLink>
     </section>
   </div>
 </template>

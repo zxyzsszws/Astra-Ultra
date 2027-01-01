@@ -9,6 +9,7 @@ import {
   type WorkbenchReplyResult,
 } from '../api/reply'
 import { useAuth } from '../stores/auth'
+import { dropState, readState, writeState } from '../stores/sessionState'
 import { conversationDetail } from '../api/conversation'
 import { conversationName } from '../utils/conversationName'
 import { resumeDraft, startDelivery, type DeliveryAttempt } from '../composables/draftDelivery'
@@ -21,6 +22,7 @@ type EventEvidence = Schemas['EventEvidence']
 const props = defineProps<{
   detail: WorkbenchDetail
   questionId?: number
+  compact?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -86,7 +88,9 @@ function sourceConversationId(question: Schemas['Question'] | undefined): number
 }
 
 function conversationById(id: number | undefined): ConversationSummary | undefined {
-  return id === undefined ? undefined : conversations.value.find((conversation) => conversation.id === id)
+  return id === undefined
+    ? undefined
+    : conversations.value.find((conversation) => conversation.id === id && conversation.canSend === true)
 }
 
 function conversationLabel(conversation: ConversationSummary): string {
@@ -104,31 +108,51 @@ function draftKey(
   question = selectedQuestionId.value,
   conversation = targetConversationId.value,
   detail = props.detail,
-  userId = auth.user?.id,
 ): string {
-  const eventId = detail.eventId ?? detail.itemId
-  return `${userId ?? 'anonymous'}:${eventId}:${conversation ?? 'none'}:${question ?? 'none'}`
+  const prefix = detail.itemType === 'question' ? `question:${detail.itemId}:` : `event:${detail.eventId ?? detail.itemId}:`
+  return `${prefix}reply:${conversation ?? 'none'}:${question ?? 'none'}`
 }
 
 function snapshot(): DraftState {
   return { content: content.value, citedMessageIds: [...citedMessageIds.value] }
 }
 
+function getDraft(key: string): DraftState | undefined {
+  return drafts.get(key) ?? readState<DraftState | null>(key, null) ?? undefined
+}
+
+function setDraft(key: string, value: DraftState) {
+  drafts.set(key, value)
+  writeState(key, value)
+}
+
+function removeDraft(key: string) {
+  drafts.delete(key)
+  dropState(key)
+}
+
 function persistDraft(key = activeDraftKey.value) {
   if (!key) return
-  if (!content.value && !citedMessageIds.value.length) return void drafts.delete(key)
-  const previous = drafts.get(key)
+  if (!content.value && !citedMessageIds.value.length) return void removeDraft(key)
+  const previous = getDraft(key)
   const attempt =
     previous?.content === content.value && previous.citedMessageIds.join() === citedMessageIds.value.join()
       ? previous.attempt
       : undefined
-  drafts.set(key, { ...snapshot(), attempt })
+  setDraft(key, { ...snapshot(), attempt })
 }
 
 function restoreDraft() {
   const key = draftKey()
   activeDraftKey.value = key
-  const draft = resumeDraft(drafts, key)
+  const persisted = getDraft(key)
+  let draft = persisted
+  if (persisted) {
+    const resumed = new Map([[key, persisted]])
+    resumeDraft(resumed, key)
+    draft = resumed.get(key) ?? persisted
+    setDraft(key, draft)
+  }
   content.value = draft?.content ?? ''
   citedMessageIds.value = draft ? [...draft.citedMessageIds] : []
   validationMessage.value = ''
@@ -189,7 +213,7 @@ watch([unnamedDirect, () => auth.token, peerRetry], async ([id, token], _, clean
     const room = await conversationDetail(token, id, controller.signal)
     if (controller.signal.aborted || token !== auth.token || id !== unnamedDirect.value) return
     const peers = room.members.filter((person) => person.id !== auth.user?.id)
-    if (room.type !== 'DIRECT' || peers.length !== 1 || !peers[0].name.trim()) {
+    if (room.type !== 'DIRECT' || peers.length !== 1 || !peers[0].name.trim() || room.canSend !== true) {
       peerFailure.value = true
       return
     }
@@ -289,11 +313,11 @@ async function loadConversations(token: string) {
       pageNumber += 1
     }
 
-    conversations.value = collected
+    conversations.value = collected.filter((conversation) => conversation.canSend === true)
     rememberDefaultConversation()
   } catch {
     if (controller.signal.aborted || token !== auth.token) return
-    conversations.value = collected
+    conversations.value = collected.filter((conversation) => conversation.canSend === true)
     conversationsFailure.value = '会话列表加载失败，请重试。'
   } finally {
     if (!controller.signal.aborted && token === auth.token) conversationsLoading.value = false
@@ -364,7 +388,7 @@ function removeCitation(messageId: number) {
 function cancelDraft() {
   content.value = ''
   citedMessageIds.value = []
-  if (activeDraftKey.value) drafts.delete(activeDraftKey.value)
+  if (activeDraftKey.value) removeDraft(activeDraftKey.value)
   clearSuccess()
   errorMessage.value = ''
   validationMessage.value = ''
@@ -423,6 +447,10 @@ async function submit() {
     payloadFingerprint(payload),
     createReplyIdempotencyKey,
   )
+  writeState(scope, {
+    ...snapshot(),
+    attempt: { key: delivery.key, fingerprint: payloadFingerprint(payload) },
+  })
   const active = () => !disposed && token === auth.token && scope === activeDraftKey.value
 
   sending.value = true
@@ -430,7 +458,7 @@ async function submit() {
   try {
     const result = await replyInWorkbench(token, payload, delivery.key)
     if (!delivery.current()) return
-    drafts.delete(scope)
+    removeDraft(scope)
     if (!active()) return
     emit('sent', result)
     sentTarget.value = {
@@ -526,8 +554,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="workbench-reply" :aria-busy="sending">
-    <header class="reply-heading">
+  <section class="workbench-reply" :class="{ compact: props.compact }" :aria-busy="sending">
+    <header v-if="!props.compact" class="reply-heading">
       <h2>回复与协作</h2>
     </header>
 
@@ -548,7 +576,7 @@ onBeforeUnmount(() => {
     <p v-if="validationMessage" class="reply-validation" role="alert">{{ validationMessage }}</p>
 
     <div class="reply-fields">
-      <label>
+      <label v-if="!props.compact">
         <span>关联问题</span>
         <select
           aria-label="关联问题"
@@ -583,13 +611,16 @@ onBeforeUnmount(() => {
       </label>
     </div>
 
-    <p v-if="selectedQuestion" class="reply-info" role="status">
+    <p v-if="props.compact && selectedQuestion" class="compact-binding" role="status">
+      已关联 {{ selectedQuestion.code }} · 发送后状态变为「已回复 · 待确认」
+    </p>
+    <p v-if="selectedQuestion && !props.compact" class="reply-info" role="status">
       将关联问题 {{ selectedQuestion.code }}；发送后问题状态变为「已回复 · 待确认」。
     </p>
-    <p v-else-if="selectedQuestionId !== undefined" class="reply-validation" role="alert">
+    <p v-else-if="selectedQuestionId !== undefined && !selectedQuestion" class="reply-validation" role="alert">
       关联问题已不可用，请重新选择。
     </p>
-    <p v-else class="reply-neutral">普通消息：不会改变任何问题状态。</p>
+    <p v-else-if="!selectedQuestion" class="reply-neutral">普通消息：不会改变任何问题状态。</p>
     <p v-if="questionNotice" class="reply-validation" role="alert">{{ questionNotice }}</p>
     <p v-if="unresolvedPeer" class="reply-warning" role="status">
       {{ peerFailure ? '暂时无法确认单聊对象，请重试或选择其他会话。' : '正在确认单聊对象…' }}
@@ -689,6 +720,25 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   background: var(--color-bg-card);
+}
+.workbench-reply.compact {
+  padding: var(--space-12);
+  border-color: var(--color-border-subtle);
+  border-radius: var(--radius-md);
+}
+.compact .reply-fields {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+.compact .reply-fields label {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-8);
+}
+.compact-binding {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-12-5);
 }
 .reply-heading {
   margin-bottom: var(--space-12);

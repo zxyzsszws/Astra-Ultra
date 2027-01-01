@@ -11,7 +11,7 @@ vi.mock('./client', () => ({
   request,
 }))
 
-import { createSkill, isSkill, listSkills, toggleSkill, updateSkill } from './skills'
+import { createSkill, isSkill, listSkills, skillToolDefinitions, toggleSkill, updateSkill } from './skills'
 
 type Schemas = components['schemas']
 
@@ -29,6 +29,18 @@ const skill = {
 
 describe('skill REST API', () => {
   afterEach(() => request.mockReset())
+
+  it('exposes the six Iter 3 Agent tools, including the read-only workbench query', () => {
+    expect(skillToolDefinitions.map((tool) => tool.name)).toEqual([
+      'query_workbench',
+      'analyze_event',
+      'summarize_conversation',
+      'draft_reply',
+      'create_question',
+      'create_task',
+    ])
+    expect(skillToolDefinitions[0]).toMatchObject({ name: 'query_workbench', kind: '只读' })
+  })
 
   it('lists skills with bearer auth and validates the response shape', async () => {
     let config: AxiosRequestConfig | undefined

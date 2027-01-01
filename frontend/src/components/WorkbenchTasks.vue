@@ -15,6 +15,7 @@ const props = defineProps<{
   sources: SourceMessageRef[]
   eventCode?: string
   targetId?: number
+  targetIds?: number[]
 }>()
 
 const emit = defineEmits<{
@@ -220,9 +221,9 @@ async function removeExistingTodo(task: Task) {
         v-for="task in visibleTasks"
         :key="task.id"
         class="task-row"
-        :class="{ completed: task.status === 'COMPLETED' }"
+        :class="{ completed: task.status === 'COMPLETED', matched: targetIds?.includes(task.id) || targetId === task.id }"
         :data-task-id="task.id"
-        :aria-current="targetId === task.id ? 'true' : undefined"
+        :aria-current="(targetIds?.includes(task.id) || targetId === task.id) ? 'true' : undefined"
       >
         <div class="task-topline">
           <span class="owner">{{ task.owner?.name ?? '待认领' }}</span>

@@ -217,7 +217,7 @@ defineExpose({
             :class="{
               mine: message.senderId === auth.user?.id,
               highlighted: highlighted === message.id,
-              anchor: embedded && anchorId === message.id,
+              anchor: anchorId === message.id,
             }"
           >
             <button
@@ -233,7 +233,7 @@ defineExpose({
                 <span v-if="message.senderPosition">{{ message.senderPosition }}</span>
                 <time :datetime="message.sentAt">{{ time }}</time>
                 <span v-if="mentioned" class="mention-label">@我</span>
-                <span v-if="embedded && anchorId === message.id" class="anchor-label">定位消息</span>
+                <span v-if="anchorId === message.id" class="anchor-label">定位消息</span>
               </div>
               <button
                 v-if="message.replyTo?.messageId"

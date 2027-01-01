@@ -38,7 +38,7 @@ function logout() {
       <button class="secondary" @click="logout">退出登录</button>
     </div>
   </main>
-  <AppShell v-else-if="auth.user && route.name !== 'login'" :user="auth.user" @logout="logout">
+  <AppShell v-else-if="auth.user && route.name !== 'login'" :key="auth.user.id + ':' + auth.user.role" :user="auth.user" @logout="logout">
     <RouterView @logout="logout" />
   </AppShell>
   <RouterView v-else-if="route.name === 'login' || route.name === 'missing'" />

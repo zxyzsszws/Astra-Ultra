@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { nextTick } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import type { components } from '../api/generated'
+import { approvalApi } from '../api/approval'
 import AgentAnswer from './AgentAnswer.vue'
 
 type Schemas = components['schemas']
@@ -223,16 +225,26 @@ describe('AgentAnswer', () => {
     expect(writeText.mock.calls[0][0]).not.toContain('<script>')
   })
 
-  it('shows only the latest valid approval and emits the parent decision', async () => {
-    const wrapper = mount(AgentAnswer, { props: { detail: approvalDetail('2099-12-29T10:10:00+08:00') } })
+  it('shows only the latest valid approval and delegates writes to the editable card', async () => {
+    const pending = {
+      approvalId: 91,
+      toolCallId: 31,
+      toolName: 'create_task' as const,
+      expiresAt: '2099-12-29T10:10:00+08:00',
+      missingFields: [],
+      proposed: { eventId: 11, text: '核对复测结果', ownerId: null, dueText: null, sourceMessageIds: [803] },
+    } satisfies components['schemas']['PendingApproval']
+    vi.spyOn(approvalApi, 'pending').mockResolvedValue(pending)
+    const wrapper = mount(AgentAnswer, {
+      props: { detail: approvalDetail(pending.expiresAt), approvalToken: 'synthetic' },
+      global: { plugins: [createPinia()] },
+    })
+    await flushPromises()
 
     expect(wrapper.text()).toContain('需要你确认后执行')
     expect(wrapper.text()).toContain('create_task')
-    expect(wrapper.get('[data-action="confirm-approval"]').attributes('disabled')).toBeUndefined()
-
-    await wrapper.get('[data-action="confirm-approval"]').trigger('click')
-    expect(wrapper.emitted('decide')).toEqual([[91, true]])
-    expect(wrapper.get('[data-action="confirm-approval"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.editable-approval').exists()).toBe(true)
+    expect(wrapper.emitted('decide')).toBeUndefined()
   })
 
   it('renders an expired approval as read-only and notifies the parent once', () => {
@@ -294,5 +306,87 @@ describe('AgentAnswer', () => {
     const withoutFinished = detail('SUCCEEDED', [started()])
     withoutFinished.run.endedAt = null
     expect(mount(AgentAnswer, { props: { detail: withoutFinished } }).text()).not.toContain('耗时')
+  })
+
+  it('renders explicit summary progress and coverage without inventing an unknown total', () => {
+    const wrapper = mount(AgentAnswer, {
+      props: {
+        detail: detail('RUNNING', [
+          started(),
+          {
+            ...trace,
+            seq: 2,
+            type: 'status',
+            payload: {
+              status: 'RUNNING',
+              progress: { toolCallId: 31, phase: 'MAP', readCount: 20, processedCount: 5, totalCount: 20, completedBatches: 1, totalBatches: 4 },
+            },
+          },
+          {
+            ...trace,
+            seq: 3,
+            type: 'tool_result',
+            payload: {
+              toolCallId: 31,
+              toolName: 'query_workbench',
+              status: 'SUCCEEDED',
+              resultSummary: '已读取可见消息',
+              coverage: { scope: 'DATE_RANGE', state: 'PARTIAL', readCount: 20, processedCount: 5, reason: '部分消息不可见' },
+            },
+          },
+        ]),
+      },
+    })
+    expect(wrapper.get('[data-progress]').text()).toContain('25%')
+    expect(wrapper.get('[data-progress]').text()).toContain('批次 1/4')
+    expect(wrapper.get('[data-coverage]').text()).toContain('部分覆盖')
+    expect(wrapper.get('[data-coverage]').text()).toContain('总量未知')
+    expect(wrapper.get('[data-coverage]').text()).not.toContain('%')
+  })
+
+  it('mounts the editable approval for the active owner and forwards the final decision', async () => {
+    const pending = {
+      approvalId: 91,
+      toolCallId: 31,
+      toolName: 'create_task' as const,
+      expiresAt: '2099-12-29T10:10:00+08:00',
+      missingFields: [],
+      proposed: { eventId: 11, text: '核对复测结果', ownerId: null, dueText: null, sourceMessageIds: [803] },
+    } satisfies components['schemas']['PendingApproval']
+    const result = {
+      approvalId: 91,
+      toolCallId: 31,
+      decision: 'APPROVED' as const,
+      toolStatus: 'SUCCEEDED' as const,
+      decidedAt: '2026-12-29T10:00:03+08:00',
+      expiresAt: pending.expiresAt,
+      changedFields: ['text'],
+    } satisfies components['schemas']['ApprovalResult']
+    const pendingSpy = vi.spyOn(approvalApi, 'pending').mockResolvedValue(pending)
+    vi.spyOn(approvalApi, 'confirm').mockResolvedValue(result)
+    const wrapper = mount(AgentAnswer, {
+      props: {
+        detail: approvalDetail(pending.expiresAt),
+        approvalToken: 'synthetic',
+        approvalAssignees: [],
+        approvalEventOptions: [{ id: 11, label: '事件 11' }],
+        approvalSourceOptions: [{ id: 803, label: '消息 803' }],
+      },
+      global: { plugins: [createPinia()] },
+    })
+
+    await flushPromises()
+    expect(pendingSpy).toHaveBeenCalledWith('synthetic', 91, expect.any(AbortSignal))
+    expect(wrapper.find('.editable-approval').exists()).toBe(true)
+    expect(wrapper.get('[data-field="eventId"]').element.tagName).toBe('SELECT')
+    await wrapper.get('[data-field="text"]').setValue('修改后的说明')
+    await wrapper.get('.editable-approval form').trigger('submit')
+    await nextTick()
+    await flushPromises()
+    await wrapper.get('[data-action="confirm-final-approval"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('approvalDecided')).toEqual([[result]])
+    wrapper.unmount()
   })
 })

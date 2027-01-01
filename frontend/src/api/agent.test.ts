@@ -19,6 +19,8 @@ import {
   isAgentRunDetail,
   isAgentSessionDetail,
   isAgentSessionPage,
+  isAgentTraceEvent,
+  isCandidatePage,
   type AgentTraceEvent,
 } from './agent'
 
@@ -78,15 +80,6 @@ const detail = {
   ],
 } satisfies Schemas['AgentRunDetail']
 const created = { runId: 21, userMessageId: 91, sessionId: 11 } satisfies Schemas['RunCreated']
-const approval = {
-  approvalId: 41,
-  toolCallId: 31,
-  decision: 'APPROVED',
-  toolStatus: 'SUCCEEDED',
-  decidedAt: '2026-12-29T10:03:00+08:00',
-  expiresAt: '2026-12-29T10:10:00+08:00',
-  message: '已执行',
-} satisfies Schemas['ApprovalResult']
 
 beforeEach(() => {
   request.mockReset()
@@ -103,6 +96,90 @@ function resolveWith<T>(value: T) {
 }
 
 describe('Agent REST client', () => {
+  it('loads the active run, mixed candidates, and event overviews through the Agent client', async () => {
+    const signal = new AbortController().signal
+    resolveWith(run)
+    await expect(agentApi.active('jwt-token', signal)).resolves.toEqual(run)
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({ method: 'GET', url: '/agent/runs/active', signal }),
+      expect.any(Function),
+    )
+
+    const candidates = {
+      items: [{ type: 'EVENT', id: 2, code: 'EV-2', label: '付款延迟' }],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+    }
+    resolveWith(candidates)
+    await expect(agentApi.candidates('jwt-token', { q: '付款', page: 1, pageSize: 20 }, signal)).resolves.toEqual(candidates)
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({ method: 'GET', url: '/messages/candidates', params: { q: '付款', page: 1, pageSize: 20 }, signal }),
+      expect.any(Function),
+    )
+    expect(isCandidatePage(candidates)).toBe(true)
+
+    const overviews = [{
+      eventId: 2,
+      code: 'EV-2',
+      title: '付款延迟',
+      ownerName: '李越宁',
+      progressSummary: '处理中',
+      nextStep: '核对回执',
+      updatedAt: '2026-12-29T10:02:00+08:00',
+      questionCount: 1,
+      replyCount: 2,
+      taskCount: 1,
+      completedTaskCount: 0,
+      awaitingReply: [],
+    }]
+    resolveWith(overviews)
+    await expect(agentApi.eventOverviews('jwt-token', [2], signal)).resolves.toEqual(overviews)
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({ method: 'GET', url: '/workbench/events/overviews', params: { eventIds: '2' }, signal }),
+      expect.any(Function),
+    )
+  })
+
+  it('accepts the six public tools and summary progress / coverage without private fields', () => {
+    expect(isAgentTraceEvent({
+      runId: 21,
+      seq: 2,
+      createdAt: '2026-12-29T10:02:00+08:00',
+      type: 'tool_call',
+      payload: { toolCallId: 31, toolName: 'query_workbench', readOnly: true, argumentsSummary: 'eventId=2' },
+    })).toBe(true)
+    expect(isAgentTraceEvent({
+      runId: 21,
+      seq: 3,
+      createdAt: '2026-12-29T10:02:01+08:00',
+      type: 'status',
+      payload: {
+        status: 'RUNNING',
+        progress: { toolCallId: 31, phase: 'MAP', readCount: 20, processedCount: 18, completedBatches: 2, totalBatches: 3 },
+      },
+    })).toBe(true)
+    expect(isAgentTraceEvent({
+      runId: 21,
+      seq: 4,
+      createdAt: '2026-12-29T10:02:02+08:00',
+      type: 'tool_result',
+      payload: {
+        toolCallId: 31,
+        toolName: 'query_workbench',
+        status: 'SUCCEEDED',
+        resultSummary: '已读取可见消息',
+        coverage: { scope: 'DATE_RANGE', state: 'PARTIAL', readCount: 20, processedCount: 18, reason: '部分消息不可见' },
+      },
+    })).toBe(true)
+    expect(isAgentTraceEvent({
+      runId: 21,
+      seq: 5,
+      createdAt: '2026-12-29T10:02:03+08:00',
+      type: 'status',
+      payload: { status: 'RUNNING', progress: { toolCallId: 31, phase: 'MAP', readCount: 20, processedCount: 18, secret: true } },
+    })).toBe(false)
+  })
   it('lists sessions with a page number and forwards the abort signal', async () => {
     const signal = new AbortController().signal
     resolveWith(page)
@@ -163,7 +240,7 @@ describe('Agent REST client', () => {
     )
   })
 
-  it('loads, cancels, and decides a run using the correct REST paths', async () => {
+  it('loads and cancels a run using the correct REST paths', async () => {
     const signal = new AbortController().signal
     resolveWith(detail)
     await expect(agentApi.run('jwt-token', 21, signal)).resolves.toEqual(detail)
@@ -179,19 +256,6 @@ describe('Agent REST client', () => {
       expect.any(Function),
     )
 
-    resolveWith(approval)
-    await expect(agentApi.decide('jwt-token', 41, true, signal)).resolves.toEqual(approval)
-    expect(request).toHaveBeenLastCalledWith(
-      expect.objectContaining({ method: 'POST', url: '/agent/approvals/41/confirm', signal }),
-      expect.any(Function),
-    )
-
-    resolveWith({ ...approval, decision: 'REJECTED' as const, toolStatus: 'REJECTED' as const })
-    await agentApi.decide('jwt-token', 41, false, signal)
-    expect(request).toHaveBeenLastCalledWith(
-      expect.objectContaining({ method: 'POST', url: '/agent/approvals/41/reject', signal }),
-      expect.any(Function),
-    )
   })
 
   it('rejects malformed pages and trace details at runtime', () => {

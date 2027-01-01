@@ -150,7 +150,24 @@ describe('MessageHistory', () => {
     await wrapper.setProps({ anchorId: 802 })
     await flushPromises()
     expect(wrapper.get('#message-802').classes()).toContain('highlighted')
+    expect(wrapper.get('#message-802').classes()).toContain('anchor')
+    expect(wrapper.get('#message-802 .anchor-label').text()).toBe('定位消息')
     expect(mocks.getMessageContext).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('reauthorizes a cached source message instead of trusting stale local history', async () => {
+    mocks.getMessageContext.mockResolvedValue({ anchor: other, before: [], after: [] })
+    const wrapper = mountHistory()
+    await flushPromises()
+    await wrapper.setProps({ anchorId: other.id })
+    await flushPromises()
+    expect(mocks.getMessageContext).toHaveBeenCalledWith(
+      'jwt-token',
+      other.id,
+      { before: 6, after: 6 },
+      expect.any(AbortSignal),
+    )
     wrapper.unmount()
   })
 

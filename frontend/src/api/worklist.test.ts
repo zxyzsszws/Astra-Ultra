@@ -71,4 +71,14 @@ describe('workbench list REST API', () => {
 
     await expect(listWorkbenchEvents('jwt-token')).rejects.toThrow('invalid response')
   })
+
+  it('rejects malformed matched source IDs instead of exposing forged deep links', async () => {
+    request.mockImplementation(async (_value: AxiosRequestConfig, guard: (data: unknown) => boolean) => {
+      expect(guard({ ...page, items: [{ ...item, matchedQuestionIds: [0], matchedTaskIds: [1] }] })).toBe(false)
+      expect(guard({ ...page, items: [{ ...item, matchedQuestionIds: [1.5] }] })).toBe(false)
+      throw new Error('invalid response')
+    })
+
+    await expect(listWorkbenchEvents('jwt-token')).rejects.toThrow('invalid response')
+  })
 })

@@ -4,6 +4,9 @@ import dayjs from 'dayjs'
 import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
 import type { components } from '../api/generated'
+import type { ApprovalResult } from '../api/approval'
+import type { ApprovalPersonOption, ApprovalSelectorOption } from '../composables/useEditableApproval'
+import EditableApproval from './EditableApproval.vue'
 
 type Schemas = components['schemas']
 type TraceEvent = Schemas['AgentTraceEvent']
@@ -20,20 +23,31 @@ const props = withDefaults(
     deciding?: boolean
     readonly?: boolean
     disconnected?: boolean
+    /** Bearer token used by the owner-only editable approval detail endpoint. */
+    approvalToken?: string
+    approvalAssignees?: ApprovalPersonOption[]
+    approvalEventOptions?: ApprovalSelectorOption[]
+    approvalSourceOptions?: ApprovalSelectorOption[]
   }>(),
   {
     answer: '',
     deciding: false,
     readonly: false,
     disconnected: false,
+    approvalToken: undefined,
+    approvalAssignees: undefined,
+    approvalEventOptions: undefined,
+    approvalSourceOptions: undefined,
   },
 )
 
 const emit = defineEmits<{
-  decide: [approvalId: number, approve: boolean]
   retry: []
   source: [ref: ToolReference]
   expired: [approvalId: number]
+  approvalDecided: [result: ApprovalResult]
+  approvalRefresh: [approvalId: number]
+  approvalContext: [ref: { type: 'EVENT' | 'MESSAGE'; id: number }]
 }>()
 
 const markdown = new MarkdownIt({
@@ -74,8 +88,6 @@ const toolStatusLabels: Record<Schemas['ToolCallStatus'], string> = {
 
 const now = ref(Date.now())
 const timelineExpanded = ref(props.detail.run.status === 'RUNNING' || props.detail.run.status === 'WAITING_APPROVAL')
-const localDecisionId = ref<number>()
-const localDecisionChoice = ref<boolean>()
 const copyStatus = ref('复制')
 const emittedExpired = new Set<number>()
 let expirationTimer: ReturnType<typeof setInterval> | undefined
@@ -217,8 +229,6 @@ type ApprovalModel = {
   status?: Schemas['ToolCallStatus']
   state: ApprovalState
   current: boolean
-  inFlight: boolean
-  canDecide: boolean
 }
 
 const approvalModels = computed<ApprovalModel[]>(() => {
@@ -262,23 +272,11 @@ const approvalModels = computed<ApprovalModel[]>(() => {
     }
 
     const current = latestApprovalId === event.payload.approvalId
-    const inFlight = localDecisionId.value === event.payload.approvalId || props.deciding
-    const canDecide =
-      current &&
-      state === 'pending' &&
-      props.detail.run.status === 'WAITING_APPROVAL' &&
-      !props.readonly &&
-      !props.disconnected &&
-      !inFlight
-
-    return { event, decision, toolCall, status, state, current, inFlight, canDecide }
+    return { event, decision, toolCall, status, state, current }
   })
 })
 
 function approvalStateLabel(approval: ApprovalModel): string {
-  if (approval.inFlight && approval.state === 'pending') {
-    return localDecisionChoice.value === false ? '已取消，正在处理…' : '已确认，正在执行…'
-  }
   switch (approval.state) {
     case 'pending':
       return '需要你确认后执行'
@@ -301,11 +299,24 @@ function approvalSummary(approval: ApprovalModel): string {
   return truncate(approval.toolCall?.argumentsSummary || approval.event.payload.summary, 320) || '服务端未提供可展示的操作摘要。'
 }
 
-function decide(approval: ApprovalModel, approve: boolean) {
-  if (!approval.canDecide || !Number.isSafeInteger(approval.event.payload.approvalId)) return
-  localDecisionId.value = approval.event.payload.approvalId
-  localDecisionChoice.value = approve
-  emit('decide', approval.event.payload.approvalId, approve)
+const fieldLabels: Record<string, string> = { title:'标题', questionText:'问题正文', text:'任务说明', eventId:'关联事件', sourceMessageIds:'来源消息', ownerId:'负责人', assigneeId:'处理人', dueText:'期限' }
+const changedFields = ref<string[]>([])
+function approvalDecided(result: ApprovalResult) {
+  changedFields.value = (result.changedFields ?? []).flatMap(key => fieldLabels[key] ? [fieldLabels[key]] : [])
+  emit('approvalDecided', result)
+}
+
+function approvalContext(type: 'EVENT' | 'MESSAGE', id: number) {
+  if (!Number.isSafeInteger(id) || id <= 0) return
+  emit('approvalContext', { type, id })
+}
+
+function approvalEventContext(id: number) {
+  approvalContext('EVENT', id)
+}
+
+function approvalMessageContext(id: number) {
+  approvalContext('MESSAGE', id)
 }
 
 function checkExpired() {
@@ -462,6 +473,63 @@ function statusText(status: string, message?: string): string {
   )
 }
 
+type SummaryProgress = NonNullable<Extract<Schemas['AgentTraceEvent'], { type: 'status' }>['payload']['progress']>
+type SummaryCoverage = NonNullable<Extract<Schemas['AgentTraceEvent'], { type: 'tool_result' }>['payload']['coverage']>
+const phaseLabels: Record<SummaryProgress['phase'], string> = {
+  READ: '读取',
+  MAP: '整理',
+  REDUCE: '归并',
+  FINAL: '收尾',
+}
+const coverageLabels: Record<SummaryCoverage['state'], string> = {
+  COMPLETE: '覆盖完整',
+  PARTIAL: '部分覆盖',
+  EMPTY: '没有可处理内容',
+}
+
+function count(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function progressLabel(progress: SummaryProgress): string {
+  const processed = count(progress.processedCount) ? progress.processedCount : 0
+  const read = count(progress.readCount) ? progress.readCount : 0
+  const total = count(progress.totalCount) ? progress.totalCount : undefined
+  const percent = total !== undefined && total > 0
+    ? `（${Math.min(100, Math.round((processed / total) * 100))}%）`
+    : ''
+  const batches = count(progress.completedBatches) && count(progress.totalBatches)
+    ? ` · 批次 ${progress.completedBatches}/${progress.totalBatches}`
+    : ''
+  return `${phaseLabels[progress.phase]} · 已读取 ${read} · 已处理 ${processed}${total === undefined ? '' : `/${total}`}${percent}${batches}`
+}
+
+function coverageLabel(coverage: SummaryCoverage): string {
+  const processed = count(coverage.processedCount) ? coverage.processedCount : 0
+  const read = count(coverage.readCount) ? coverage.readCount : 0
+  const total = count(coverage.totalCount) ? coverage.totalCount : undefined
+  const quantity = total === undefined ? `已处理 ${processed}（总量未知）` : `已处理 ${processed}/${total}`
+  const reason = safeStatusText(coverage.reason)
+  return `${coverageLabels[coverage.state]} · ${quantity} · 已读取 ${read}${reason ? ` · ${reason}` : ''}`
+}
+
+const latestProgress = computed<SummaryProgress | undefined>(() => {
+  for (const event of [...events.value].reverse()) {
+    if (event.type === 'status' && event.payload.progress) return event.payload.progress
+  }
+  return undefined
+})
+
+const latestCoverage = computed<SummaryCoverage | undefined>(() => {
+  for (const event of [...events.value].reverse()) {
+    if (event.type === 'tool_result' && event.payload.coverage) return event.payload.coverage
+  }
+  return undefined
+})
+
+const progressText = computed(() => latestProgress.value ? progressLabel(latestProgress.value) : '')
+const coverageText = computed(() => latestCoverage.value ? coverageLabel(latestCoverage.value) : '')
+
 type TimelineState = 'done' | 'pending' | 'error' | 'muted'
 type TimelineEntry = {
   key: string
@@ -493,6 +561,7 @@ const timelineEntries = computed<TimelineEntry[]>(() => {
           key: `${event.seq}-status`,
           seq: event.seq,
           title: statusText(event.payload.status, event.payload.message),
+          detail: event.payload.progress ? progressLabel(event.payload.progress) : undefined,
           state: 'pending',
         })
         break
@@ -508,18 +577,20 @@ const timelineEntries = computed<TimelineEntry[]>(() => {
         })
         break
       }
-      case 'tool_result':
+      case 'tool_result': {
+        const result = event.payload.status === 'FAILED'
+          ? publicFailure(event.payload.resultSummary, toolFailures) ?? '工具执行失败，请稍后重试。'
+          : truncate(event.payload.resultSummary) || toolStatusLabels[event.payload.status]
+        const coverage = event.payload.coverage ? coverageLabel(event.payload.coverage) : ''
         entries.push({
           key: `${event.seq}-tool-result`,
           seq: event.seq,
           title: `工具返回 · ${toolLabel(event.payload.toolName)}`,
-          detail:
-            event.payload.status === 'FAILED'
-              ? publicFailure(event.payload.resultSummary, toolFailures) ?? '工具执行失败，请稍后重试。'
-              : truncate(event.payload.resultSummary) || toolStatusLabels[event.payload.status],
+          detail: [result, coverage].filter(Boolean).join(' · '),
           state: stateForTool(event.payload.status),
         })
         break
+      }
       case 'approval_required': {
         const approval = approvals.get(event.seq)
         if (approval) {
@@ -598,7 +669,7 @@ function durationLabel(): string {
         : now.value
   if (endedAt === undefined) return ''
   const ended = endedAt
-  if (!Number.isFinite(started) || !Number.isFinite(ended) || ended < started) return '—'
+  if (!Number.isFinite(started) || !Number.isFinite(ended) || ended < started) return ''
   const seconds = (ended - started) / 1000
   return `${seconds < 1 ? '<1' : seconds.toFixed(1)}s`
 }
@@ -621,24 +692,6 @@ watch(
     if ((status === 'RUNNING' || status === 'WAITING_APPROVAL') && previous !== status) timelineExpanded.value = true
     if (status !== 'RUNNING' && status !== 'WAITING_APPROVAL' && (previous === 'RUNNING' || previous === 'WAITING_APPROVAL')) {
       timelineExpanded.value = false
-    }
-  },
-)
-
-watch(
-  () => props.detail.run.id,
-  () => {
-    localDecisionId.value = undefined
-    localDecisionChoice.value = undefined
-  },
-)
-
-watch(
-  () => props.deciding,
-  (value, previous) => {
-    if (previous && !value) {
-      localDecisionId.value = undefined
-      localDecisionChoice.value = undefined
     }
   },
 )
@@ -696,38 +749,53 @@ onBeforeUnmount(() => {
             <div v-if="item.detail" class="trace-detail">{{ item.detail }}</div>
 
             <section v-if="item.approval" class="approval-card" :data-state="item.approval.state">
-              <div class="approval-heading">
-                <strong>{{ approvalStateLabel(item.approval) }}</strong>
-                <span class="approval-tool"><code>{{ item.approval.event.payload.toolName }}</code> · {{ toolLabel(item.approval.event.payload.toolName) }}</span>
-              </div>
-              <dl class="approval-kv">
-                <div>
-                  <dt>操作摘要</dt>
-                  <dd>{{ approvalSummary(item.approval) }}</dd>
-                </div>
-                <div>
-                  <dt>有效期至</dt>
-                  <dd>{{ isValidDate(item.approval.event.payload.expiresAt) ? dayjs(item.approval.event.payload.expiresAt).format('YYYY-MM-DD HH:mm') : '—' }}</dd>
-                </div>
-              </dl>
-              <p v-if="item.approval.state === 'pending'" class="approval-note">确认后才会写入并记录审计；取消不会产生任何数据。</p>
-              <p v-else-if="item.approval.state === 'failed'" class="approval-note">未写入任何数据，可重新向 AI 助手发起请求。</p>
-              <p v-else-if="item.approval.state === 'expired'" class="approval-note">请重新向 AI 助手发起请求，不会自动重试写入。</p>
-              <div
+              <EditableApproval
                 v-if="item.approval.current && item.approval.state === 'pending' && !props.readonly && !props.disconnected"
-                class="approval-actions"
-              >
-                <button type="button" class="secondary" data-action="reject-approval" :disabled="!item.approval.canDecide || item.approval.inFlight" @click="decide(item.approval, false)">
-                  {{ item.approval.inFlight ? '处理中…' : '取消' }}
-                </button>
-                <button type="button" class="primary" data-action="confirm-approval" :disabled="!item.approval.canDecide || item.approval.inFlight" @click="decide(item.approval, true)">
-                  {{ item.approval.inFlight ? '已确认，正在执行…' : '确认执行' }}
-                </button>
-              </div>
-              <div v-else-if="item.approval.inFlight" class="approval-processing" role="status">{{ approvalStateLabel(item.approval) }}</div>
+                :approval-id="item.approval.event.payload.approvalId"
+                :token="props.approvalToken"
+                :assignees="props.approvalAssignees"
+                :event-options="props.approvalEventOptions"
+                :source-options="props.approvalSourceOptions"
+                @decided="approvalDecided"
+                @expired="emit('expired', $event)"
+                @refresh="emit('approvalRefresh', item.approval.event.payload.approvalId)"
+                @retry="emit('retry')"
+                @context="approvalEventContext"
+                @source="approvalMessageContext"
+              />
+              <template v-else>
+                <div class="approval-heading">
+                  <strong>{{ approvalStateLabel(item.approval) }}</strong>
+                  <span class="approval-tool"><code>{{ item.approval.event.payload.toolName }}</code> · {{ toolLabel(item.approval.event.payload.toolName) }}</span>
+                </div>
+                <dl class="approval-kv">
+                  <div>
+                    <dt>操作摘要</dt>
+                    <dd>{{ approvalSummary(item.approval) }}</dd>
+                  </div>
+                  <div>
+                    <dt>有效期至</dt>
+                    <dd>{{ isValidDate(item.approval.event.payload.expiresAt) ? dayjs(item.approval.event.payload.expiresAt).format('YYYY-MM-DD HH:mm') : '—' }}</dd>
+                  </div>
+                </dl>
+                <p v-if="item.approval.state === 'pending'" class="approval-note">确认后才会写入并记录审计；取消不会产生任何数据。</p>
+                <p v-else-if="item.approval.state === 'failed'" class="approval-note">未写入任何数据，可重新向 AI 助手发起请求。</p>
+                <p v-else-if="item.approval.state === 'expired'" class="approval-note">请重新向 AI 助手发起请求，不会自动重试写入。</p>
+              </template>
             </section>
           </div>
         </article>
+      </div>
+    </section>
+
+    <section v-if="latestProgress || latestCoverage" class="run-summary" aria-label="汇总进度">
+      <div v-if="latestProgress" class="summary-line" data-progress>
+        <span class="summary-label">进度</span>
+        <span>{{ progressText }}</span>
+      </div>
+      <div v-if="latestCoverage" class="summary-line" data-coverage>
+        <span class="summary-label">覆盖</span>
+        <span>{{ coverageText }}</span>
       </div>
     </section>
 
@@ -737,6 +805,7 @@ onBeforeUnmount(() => {
       <span v-if="statusForDisplay === 'RUNNING' && !props.disconnected" class="stream-cursor" aria-hidden="true" />
     </section>
 
+    <small v-if="changedFields.length" role="status">确认时已修改{{ changedFields.join('、') }}</small>
     <section v-if="sourceRefs.length" class="sources" aria-label="来源">
       <span class="sources-label">来源</span>
       <button v-for="(source, index) in sourceRefs" :key="`${source.type}-${source.id}-${index}`" type="button" class="source-chip" :data-source-index="index + 1" :title="`来源 ${source.code}`" @click="emit('source', source)">
@@ -745,7 +814,7 @@ onBeforeUnmount(() => {
     </section>
 
     <footer class="answer-footer">
-      <span class="disclaimer">内容由 AI 生成，请结合原始消息核对；不会自动发送或修改数据。</span>
+      <span class="disclaimer" title="内容由 AI 生成，请结合原始消息核对。写入操作须先确认。">AI 生成，请核对原文</span>
       <div class="answer-actions">
         <button v-if="canCopy" type="button" class="copy" data-action="copy" @click="copyAnswer">{{ copyStatus }}</button>
         <button v-if="canRetry" type="button" class="retry" data-action="retry" @click="emit('retry')">{{ statusForDisplay === 'CANCELLED' ? '重新生成' : '重试' }}</button>
@@ -1021,6 +1090,26 @@ onBeforeUnmount(() => {
   margin-top: var(--space-8);
   color: var(--color-status-primary-fg);
   font-size: var(--font-size-12);
+}
+.run-summary {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-10);
+  margin-top: var(--space-10);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-12);
+  line-height: var(--font-line-height-relaxed);
+}
+.summary-line {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: var(--space-8);
+}
+.summary-label {
+  color: var(--color-text-tertiary);
 }
 .answer-body {
   padding-top: var(--space-8);

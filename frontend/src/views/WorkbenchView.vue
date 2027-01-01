@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ApiError } from '../api/client'
 import { useRoute, useRouter } from 'vue-router'
 import type { components } from '../api/generated'
 import { worklistApi, type WorkbenchEventPage, type WorkbenchEventQuery } from '../api/worklist'
@@ -8,6 +9,7 @@ import { roleNames, useAuth } from '../stores/auth'
 
 type Schemas = components['schemas']
 type Filter = NonNullable<WorkbenchEventQuery['filter']>
+type QuickFilter = NonNullable<WorkbenchEventQuery['quickFilter']>
 
 const PAGE_SIZE = 6
 const filters: { value: Filter; label: string; icon: 'work' | 'directory' | 'messages' }[] = [
@@ -15,11 +17,16 @@ const filters: { value: Filter; label: string; icon: 'work' | 'directory' | 'mes
   { value: 'other', label: '其他可见', icon: 'directory' },
   { value: 'all', label: '全部', icon: 'messages' },
 ]
+const quickFilters: { value: QuickFilter; label: string }[] = [
+  { value: 'awaitingReply', label: '待我回复' },
+  { value: 'myTasks', label: '我的任务' },
+]
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
 const currentFilter = ref<Filter>(readFilter(route.query.filter))
+const currentQuickFilter = ref<QuickFilter | undefined>(readQuickFilter(route.query.quickFilter))
 const searchInput = ref(readQueryString(route.query.q))
 const search = ref(searchInput.value.trim())
 const page = ref(readPage(route.query.page))
@@ -56,9 +63,15 @@ function readPage(value: unknown): number {
   return Number.isSafeInteger(pageValue) && pageValue > 0 ? pageValue : 1
 }
 
+function readQuickFilter(value: unknown): QuickFilter | undefined {
+  const quick = readQueryString(value)
+  return quick === 'awaitingReply' || quick === 'myTasks' ? quick : undefined
+}
+
 function buildListQuery(includePage = false): Record<string, string | undefined> {
   return {
     filter: currentFilter.value,
+    quickFilter: currentQuickFilter.value,
     q: search.value || undefined,
     page: includePage || page.value > 1 ? String(page.value) : undefined,
   }
@@ -71,6 +84,7 @@ function requestParams(): WorkbenchEventQuery {
     pageSize: PAGE_SIZE,
   }
   if (search.value) params.q = search.value
+  if (currentQuickFilter.value) params.quickFilter = currentQuickFilter.value
   return params
 }
 
@@ -93,17 +107,21 @@ async function load() {
     if (response.page !== page.value) page.value = response.page
   } catch (errorValue) {
     if (version !== requestVersion || isAbort(errorValue)) return
-    error.value = '网络异常，请稍后重试。'
+    if (errorValue instanceof ApiError && [403, 404].includes(errorValue.status)) {
+      result.value = undefined
+      error.value = '内容不可查看'
+    } else error.value = '网络异常，请稍后重试。'
   } finally {
     if (version === requestVersion) loading.value = false
   }
 }
 
 async function replaceListContext(
-  next: { filter?: Filter; query?: string; page?: number },
+  next: { filter?: Filter; quickFilter?: QuickFilter | undefined; query?: string; page?: number },
   includePage = false,
 ) {
   if (next.filter) currentFilter.value = next.filter
+  if (next.quickFilter !== undefined) currentQuickFilter.value = next.quickFilter
   if (next.query !== undefined) {
     search.value = next.query.trim()
     searchInput.value = search.value
@@ -139,6 +157,12 @@ function selectFilter(value: Filter) {
   void replaceListContext({ filter: value, page: 1 })
 }
 
+function selectQuickFilter(value: QuickFilter | undefined) {
+  if (currentQuickFilter.value === value && page.value === 1) return
+  currentQuickFilter.value = value
+  void replaceListContext({ page: 1 })
+}
+
 function keyboardSelectFilter(event: KeyboardEvent, value: Filter) {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
@@ -163,12 +187,17 @@ function refresh() {
 }
 
 function openItem(item: Schemas['WorkbenchEventSummary']) {
+  const questions = item.matchedQuestionIds?.filter((id) => Number.isSafeInteger(id) && id > 0)
+  const tasks = item.matchedTaskIds?.filter((id) => Number.isSafeInteger(id) && id > 0)
   void router.push({
     path: `/work/${item.itemType}/${item.itemId}`,
     query: {
       filter: currentFilter.value,
+      quickFilter: currentQuickFilter.value,
       q: search.value || undefined,
       page: String(page.value),
+      questions: questions?.length ? questions.join(',') : undefined,
+      tasks: tasks?.length ? tasks.join(',') : undefined,
     },
   })
 }
@@ -197,9 +226,16 @@ watch(
     if (route.path !== '/work') return
     const nextFilter = readFilter(route.query.filter)
     const nextQuery = readQueryString(route.query.q).trim()
+    const nextQuickFilter = readQuickFilter(route.query.quickFilter)
     const nextPage = readPage(route.query.page)
-    if (nextFilter === currentFilter.value && nextQuery === search.value && nextPage === page.value) return
+    if (
+      nextFilter === currentFilter.value &&
+      nextQuickFilter === currentQuickFilter.value &&
+      nextQuery === search.value &&
+      nextPage === page.value
+    ) return
     currentFilter.value = nextFilter
+    currentQuickFilter.value = nextQuickFilter
     search.value = nextQuery
     searchInput.value = nextQuery
     page.value = nextPage
@@ -211,6 +247,20 @@ onMounted(() => {
   void load()
 })
 
+let cached = false
+onDeactivated(() => {
+  cached = true
+  clearTimeout(searchTimer)
+  controller?.abort()
+  requestVersion++
+  result.value = undefined
+})
+onActivated(() => {
+  if (!cached) return
+  cached = false
+  if (searchInput.value.trim() !== search.value) submitSearch()
+  else void load()
+})
 onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer)
   controller?.abort()
@@ -243,7 +293,21 @@ onBeforeUnmount(() => {
           <strong>{{ counts[entry.value] }}</strong>
         </button>
       </nav>
-      <p class="side-note">仅统计你有权查看的事件，每个事件只计一次。</p>
+      <div class="quick-nav" role="group" aria-label="工作台快捷筛选">
+        <button
+          v-for="entry in quickFilters"
+          :key="entry.value"
+          type="button"
+          class="quick-item"
+          :class="{ selected: currentQuickFilter === entry.value }"
+          :aria-pressed="currentQuickFilter === entry.value"
+          :data-quick-filter="entry.value"
+          @click="selectQuickFilter(currentQuickFilter === entry.value ? undefined : entry.value)"
+        >
+          {{ entry.label }}
+        </button>
+      </div>
+      <p class="side-note">统计可见事件和独立问题，每项只计一次。</p>
     </aside>
 
     <main class="workbench-main">
@@ -299,6 +363,12 @@ onBeforeUnmount(() => {
               <strong>{{ item.title }}</strong>
               <code>{{ item.code }}</code>
               <span v-for="tag in item.pendingTags" :key="tag" class="pending-tag">{{ tag }}</span>
+              <span v-if="item.matchedQuestionIds?.length" class="match-count">
+                {{ item.matchedQuestionIds.length }} 个待我回复
+              </span>
+              <span v-if="item.matchedTaskIds?.length" class="match-count">
+                {{ item.matchedTaskIds.length }} 个我的任务
+              </span>
             </div>
             <p class="progress">{{ item.progressSummary || '—' }}</p>
             <p class="next-step">下一步 · {{ item.nextStep || '待明确' }}</p>
@@ -418,6 +488,29 @@ onBeforeUnmount(() => {
 .filter-item.selected strong {
   color: inherit;
 }
+.quick-nav {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-12);
+  padding: var(--space-10) var(--space-6) 0;
+  border-top: 1px solid var(--color-border-default);
+}
+.quick-item {
+  min-height: var(--size-control-md);
+  padding: 0 var(--space-8);
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-sm);
+  text-align: left;
+  font-size: var(--font-size-12-5);
+}
+.quick-item:hover {
+  background: var(--color-bg-hover);
+}
+.quick-item.selected {
+  color: var(--color-brand-primary);
+  background: var(--color-brand-primary-soft);
+  font-weight: 600;
+}
 .side-note {
   display: flex;
   padding: var(--space-16) var(--space-6);
@@ -530,6 +623,14 @@ onBeforeUnmount(() => {
   color: var(--color-status-primary-fg);
   background: var(--color-status-primary-soft);
   border-radius: var(--radius-xs);
+  font-size: var(--font-size-11-5);
+  white-space: nowrap;
+}
+.match-count {
+  color: var(--color-text-on-primary-soft);
+  background: var(--color-brand-primary-soft);
+  border-radius: var(--radius-xs);
+  padding: 3px 7px;
   font-size: var(--font-size-11-5);
   white-space: nowrap;
 }
@@ -687,6 +788,17 @@ onBeforeUnmount(() => {
     gap: var(--space-6);
     padding: 0;
     overflow-x: auto;
+  }
+  .quick-nav {
+    display: flex;
+    margin: 0;
+    padding: var(--space-6) 0 0;
+    border-top: 0;
+    overflow-x: auto;
+  }
+  .quick-item {
+    flex: none;
+    white-space: nowrap;
   }
   .filter-item {
     width: auto;
