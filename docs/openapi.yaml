@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: Astra API
-  version: 0.2.0
+  version: 0.3.0
   description: >
-    Astra 事件协同办公基础版 P0 接口契约（步骤 5）。
+    Astra Iter 3 P0 目标契约。实现状态见验收门禁；新增接口须在对应服务交付后启用。
     约定：除登录外的接口均需 Bearer JWT；同步接口统一响应包裹为
     { code, message, data, requestId }，失败使用 HTTP 状态码 + 业务错误码；
     SSE 接口返回 text/event-stream（事件格式见 docs/api-design.md）。
@@ -187,7 +187,7 @@ paths:
     get:
       operationId: listConversations
       tags: [Chat]
-      summary: 我的会话列表（含筛选/搜索）
+      summary: 我的会话列表（含筛选/搜索；会话候选按名称或编号查找）
       parameters:
         - $ref: '#/components/parameters/q'
         - name: filter
@@ -323,6 +323,29 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /api/messages/candidates:
+    get:
+      operationId: listMessageCandidates
+      tags: [Chat]
+      summary: 按消息编号或正文搜索可见消息，可限定所属会话
+      description: 未提供关键词时按发送时间及 ID 倒序列出最近可见消息。权限过滤先于计数、摘要和分页。
+      parameters:
+        - $ref: '#/components/parameters/q'
+        - name: conversationId
+          in: query
+          schema: {type: integer, format: int64, minimum: 1}
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/pageSize'
+      responses:
+        '200':
+          description: 消息候选分页
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CandidateResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/messages/{messageId}:
     get:
       operationId: getMessageContext
@@ -395,6 +418,64 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/workbench/candidates:
+    get:
+      operationId: listWorkbenchCandidates
+      tags: [Workbench]
+      summary: 按事件编号、标题、进展或问题编号、文本搜索候选
+      description: 问题逐条返回，覆盖事件内的问题；父事件不可见时省略 eventId。
+      parameters:
+        - name: type
+          in: query
+          required: true
+          schema: {type: string, enum: [EVENT, QUESTION]}
+        - $ref: '#/components/parameters/q'
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/pageSize'
+      responses:
+        '200':
+          description: 工作台候选分页
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CandidateResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/workbench/events/overviews:
+    get:
+      operationId: listEventOverviews
+      tags: [Workbench]
+      summary: 批量读取当前可见的事件概览卡
+      description: 按输入顺序返回可见项。不存在与无权访问均省略；不以旧卡片补齐。所有计数均在权限裁剪后计算。
+      parameters:
+        - name: eventIds
+          in: query
+          required: true
+          style: form
+          explode: false
+          schema:
+            type: array
+            uniqueItems: true
+            minItems: 1
+            maxItems: 20
+            items: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: 最新事件概览
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: {$ref: '#/components/schemas/EventOverview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/workbench/events:
     get:
       operationId: listWorkbenchEvents
@@ -404,6 +485,10 @@ paths:
         - name: filter
           in: query
           schema: {type: string, enum: [mine, other, all], default: mine}
+        - name: quickFilter
+          in: query
+          description: 与分类及关键词取交集。待我回复或我的未完成任务；省略则不限制。
+          schema: {type: string, enum: [awaitingReply, myTasks]}
         - $ref: '#/components/parameters/q'
         - $ref: '#/components/parameters/page'
         - $ref: '#/components/parameters/pageSize'
@@ -419,6 +504,7 @@ paths:
                     required: [data]
                     properties:
                       data: {$ref: '#/components/schemas/WorkbenchEventPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
   /api/workbench/items/{itemType}/{itemId}:
@@ -617,6 +703,7 @@ paths:
       operationId: createAgentRun
       tags: [Agent]
       summary: 创建一次 Agent 运行（异步执行；随后订阅 SSE）
+      description: 同一用户跨窗口、跨会话最多一个运行中或待审批的 Run；冲突返回 409 AGENT_RUN_ACTIVE。
       parameters:
         - $ref: '#/components/parameters/agentSessionId'
       requestBody:
@@ -642,6 +729,28 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /api/agent/runs/active:
+    get:
+      operationId: getActiveAgentRun
+      tags: [Agent]
+      summary: 恢复本人唯一活跃运行，含待审批；没有时 data 为 null
+      responses:
+        '200':
+          description: 当前活跃运行及所属会话
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        anyOf:
+                          - $ref: '#/components/schemas/AgentRunSummary'
+                          - {type: object, nullable: true, enum: [null]}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/agent/runs/{runId}:
     get:
       operationId: getAgentRun
@@ -712,14 +821,44 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /api/agent/approvals/{approvalId}:
+    get:
+      operationId: getPendingApproval
+      tags: [Agent]
+      summary: 仅本人获取未过期的待审批表单；读取时复核权限，响应禁止缓存
+      parameters:
+        - $ref: '#/components/parameters/approvalId'
+      responses:
+        '200':
+          description: 可编辑提案，缺少的必填参数由用户补齐
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: {$ref: '#/components/schemas/PendingApproval'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /api/agent/approvals/{approvalId}/confirm:
     post:
       operationId: confirmApproval
       tags: [Agent]
       summary: 用户确认执行写入 Tool（仅 Run 所属用户；幂等）
+      description: 有请求体时按持久化工具类型校验完整最终参数。无请求体仅确认完整原提案。校验失败保持待审批，不延长有效期；不同参数重复提交返回 409。
       parameters:
         - $ref: '#/components/parameters/approvalId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConfirmApprovalRequest'}
       responses:
+        '400': {$ref: '#/components/responses/BadRequest'}
         '200':
           description: 审批结果
           content:
@@ -1229,7 +1368,7 @@ components:
       enum: [EVENT, QUESTION, CONVERSATION, MESSAGE]
     ToolName:
       type: string
-      enum: [analyze_event, summarize_conversation, draft_reply, create_question, create_task]
+      enum: [query_workbench, analyze_event, summarize_conversation, draft_reply, create_question, create_task]
     LoginRequest:
       type: object
       required: [account, password]
@@ -1321,6 +1460,7 @@ components:
         memberCount: {type: integer}
         lastMessage: {anyOf: [{$ref: '#/components/schemas/MessageBrief'}, {type: object, nullable: true, enum: [null]}]}
         hasMention: {type: boolean, description: 当前用户在该会话近 30 条可见消息内是否被 @}
+        canSend: {type: boolean, description: Iter 3 返回当前用户是否可向本会话发送；缺省不得推定可写，发送时仍须复核}
     ConversationDetail:
       type: object
       required: [id, code, type, name, members, visibleMessageCount]
@@ -1333,6 +1473,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/UserSummary'}
         visibleMessageCount: {type: integer}
+        canSend: {type: boolean, description: Iter 3 返回当前可写性，供默认回复目标及切换提示使用}
     ConversationPage:
       type: object
       required: [items, page, pageSize, total]
@@ -1437,12 +1578,66 @@ components:
         title: {type: string}
         status: {$ref: '#/components/schemas/QuestionStatus'}
         eventId: {type: integer, format: int64, nullable: true}
+    CandidateResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [items, page, pageSize, total]
+              properties:
+                page: {type: integer, minimum: 1}
+                pageSize: {type: integer, minimum: 1, maximum: 100}
+                total: {type: integer, format: int64, minimum: 0}
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, id, code, label]
+                    description: label 为标题或消息摘录；MESSAGE 必带会话 ID、名称、发言人和发送时间。QUESTION 仅在父事件可见时带 eventId。
+                    properties:
+                      type: {type: string, enum: [EVENT, QUESTION, MESSAGE]}
+                      id: {type: integer, format: int64, minimum: 1}
+                      code: {type: string}
+                      label: {type: string}
+                      eventId: {type: integer, format: int64}
+                      conversationId: {type: integer, format: int64}
+                      conversationName: {type: string}
+                      senderName: {type: string}
+                      sentAt: {type: string, format: date-time}
+    EventOverview:
+      type: object
+      required: [eventId, code, title, ownerName, progressSummary, nextStep, updatedAt, questionCount, replyCount, taskCount, completedTaskCount, awaitingReply]
+      properties:
+        eventId: {type: integer, format: int64}
+        code: {type: string}
+        title: {type: string}
+        conversationName: {type: string, description: 可见主来源会话，无法确定则省略}
+        ownerName: {type: string}
+        progressSummary: {type: string}
+        nextStep: {type: string}
+        updatedAt: {type: string, format: date-time}
+        questionCount: {type: integer, minimum: 0}
+        replyCount: {type: integer, minimum: 0}
+        taskCount: {type: integer, minimum: 0}
+        completedTaskCount: {type: integer, minimum: 0}
+        awaitingReply:
+          type: array
+          description: 当前本人待回应的问题，顺序与详情一致
+          items:
+            type: object
+            required: [id, title]
+            properties:
+              id: {type: integer, format: int64}
+              title: {type: string}
     WorkbenchItemType:
       type: string
       enum: [event, question]
     WorkbenchCounts:
       type: object
-      description: 可见性及 q 过滤后、分类和分页前计数。all = mine + other，pending 是全部可见匹配项中 pending=true 的项数。
+      description: 可见性、q 及 quickFilter 过滤后、分类和分页前按列表行计数。all = mine + other，pending 是全部匹配行中 pending=true 的行数。
       required: [mine, other, all, pending]
       properties:
         mine: {type: integer, minimum: 0}
@@ -1467,6 +1662,16 @@ components:
         ownerName: {type: string}
         evidenceTime: {type: string, format: date-time, nullable: true}
         related: {type: boolean, description: 与我相关（问题提问/处理人=我或任务负责人=我）}
+        matchedQuestionIds:
+          type: array
+          description: awaitingReply 时必返全部匹配且可见的问题 ID，按详情顺序；独立问题返回自身 ID
+          uniqueItems: true
+          items: {type: integer, format: int64}
+        matchedTaskIds:
+          type: array
+          description: myTasks 时必返全部匹配且可见的未完成任务 ID，按详情顺序
+          uniqueItems: true
+          items: {type: integer, format: int64}
     WorkbenchEventPage:
       type: object
       required: [items, page, pageSize, total, counts]
@@ -1523,6 +1728,7 @@ components:
           type: array
           items: {type: integer, format: int64}
         replies:
+          description: 全部可见答复，按 createdAt、id 升序；隐藏答复不返回摘要或计数
           type: array
           items: {$ref: '#/components/schemas/QuestionReply'}
         resolvedAt: {type: string, format: date-time, nullable: true}
@@ -1581,6 +1787,7 @@ components:
         code: {type: string}
         title: {type: string}
         state: {type: string}
+        updatedAt: {type: string, format: date-time, description: Iter 3 事件详情返回最近可见更新时间，与 EventOverview 一致}
         pendingTags:
           type: array
           items: {type: string}
@@ -1637,7 +1844,7 @@ components:
       required: [type, id]
       properties:
         type: {$ref: '#/components/schemas/AgentContextRefType'}
-        id: {type: integer, format: int64}
+        id: {type: integer, format: int64, minimum: 1}
     AgentSession:
       type: object
       required: [id, title, createdAt, updatedAt]
@@ -1696,6 +1903,10 @@ components:
         readOnly: {type: boolean}
         argumentsSummary: {type: string}
         resultSummary: {type: string}
+        changedFields:
+          description: 已批准时提供修改过的字段名，argumentsSummary 展示最终脱敏摘要
+          type: array
+          items: {type: string}
         approvalId: {type: integer, format: int64, nullable: true}
         expiresAt: {type: string, format: date-time, nullable: true}
         startedAt: {type: string, format: date-time, nullable: true}
@@ -1758,6 +1969,19 @@ components:
       properties:
         status: {type: string}
         message: {type: string}
+        progress: {$ref: '#/components/schemas/SummaryProgress'}
+    SummaryProgress:
+      type: object
+      additionalProperties: false
+      required: [toolCallId, phase, readCount, processedCount]
+      properties:
+        toolCallId: {type: integer, format: int64}
+        phase: {type: string, enum: [READ, MAP, REDUCE, FINAL]}
+        readCount: {type: integer, minimum: 0}
+        processedCount: {type: integer, minimum: 0, description: 全文已成功分批处理的去重消息数}
+        totalCount: {type: integer, minimum: 0, description: 已知准确总数后提供}
+        completedBatches: {type: integer, minimum: 0}
+        totalBatches: {type: integer, minimum: 0}
     StatusEvent:
       type: object
       additionalProperties: false
@@ -1830,6 +2054,20 @@ components:
         status: {$ref: '#/components/schemas/ToolCallStatus'}
         resultSummary: {type: string}
         refs: {type: array, items: {$ref: '#/components/schemas/ToolReference'}}
+        coverage: {$ref: '#/components/schemas/SummaryCoverage'}
+    SummaryCoverage:
+      type: object
+      additionalProperties: false
+      required: [scope, state, readCount, processedCount]
+      properties:
+        scope: {type: string, enum: [DATE_RANGE, SELECTED, ALL]}
+        fromInclusive: {type: string, format: date-time}
+        toExclusive: {type: string, format: date-time}
+        state: {type: string, enum: [COMPLETE, PARTIAL, EMPTY]}
+        readCount: {type: integer, minimum: 0}
+        processedCount: {type: integer, minimum: 0}
+        totalCount: {type: integer, minimum: 0, description: 完整或空范围时必返，未知总量不得猜测}
+        reason: {type: string, description: 部分覆盖时给出安全原因}
     ToolResultEvent:
       type: object
       additionalProperties: false
@@ -1968,16 +2206,19 @@ components:
         title: {type: string, maxLength: 200}
         contextRefs:
           type: array
+          maxItems: 20
           items: {$ref: '#/components/schemas/AgentContextRef'}
     CreateAgentRunRequest:
       type: object
       required: [content]
       properties:
-        content: {type: string, minLength: 1, maxLength: 500, description: 可包含 @this 文本；上下文以 contextRefs 为准}
+        content: {type: string, minLength: 1, maxLength: 500, description: 正文中的编号不授予对象访问权}
         contextRefs:
           type: array
+          description: 省略继承、空数组清除、非空全量替换。新版总是显式传入；按 type 和 id 去重并重新鉴权。
+          maxItems: 20
           items: {$ref: '#/components/schemas/AgentContextRef'}
-        skillId: {type: integer, format: int64, nullable: true}
+        skillId: {type: integer, format: int64, nullable: true, description: 省略或 null 走通用六工具；指定时仅限该启用 Skill 的白名单}
     RunCreated:
       type: object
       required: [runId, userMessageId, sessionId]
@@ -1985,6 +2226,66 @@ components:
         runId: {type: integer, format: int64}
         userMessageId: {type: integer, format: int64}
         sessionId: {type: integer, format: int64}
+    ApprovalSources:
+      type: array
+      maxItems: 20
+      uniqueItems: true
+      items: {type: integer, format: int64, minimum: 1}
+    PendingApproval:
+      type: object
+      additionalProperties: false
+      required: [approvalId, toolCallId, toolName, expiresAt, proposed, missingFields]
+      properties:
+        approvalId: {type: integer, format: int64}
+        toolCallId: {type: integer, format: int64}
+        toolName: {type: string, enum: [create_question, create_task]}
+        expiresAt: {type: string, format: date-time}
+        missingFields:
+          type: array
+          items: {type: string, enum: [title, questionText, text, eventId, sourceMessageIds]}
+        proposed:
+          type: object
+          additionalProperties: false
+          description: 按工具仅返回已知且有权查看的对应字段；缺失的必填值由本人补齐
+          properties:
+            eventId: {type: integer, format: int64, minimum: 1, nullable: true}
+            title: {type: string, maxLength: 60}
+            questionText: {type: string, maxLength: 500}
+            assigneeId: {type: integer, format: int64, minimum: 1, nullable: true}
+            text: {type: string, maxLength: 500}
+            ownerId: {type: integer, format: int64, minimum: 1, nullable: true}
+            dueText: {type: string, format: date, nullable: true}
+            sourceMessageIds: {$ref: '#/components/schemas/ApprovalSources'}
+    ConfirmApprovalRequest:
+      type: object
+      additionalProperties: false
+      required: [arguments]
+      properties:
+        arguments:
+          description: 按审批单原工具匹配唯一分支；禁止传递操作类型或执行身份
+          oneOf:
+            - $ref: '#/components/schemas/ApprovedQuestion'
+            - $ref: '#/components/schemas/ApprovedTask'
+    ApprovedQuestion:
+      type: object
+      additionalProperties: false
+      required: [title, questionText, sourceMessageIds]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 60}
+        questionText: {type: string, minLength: 1, maxLength: 500}
+        eventId: {type: integer, format: int64, minimum: 1, nullable: true}
+        assigneeId: {type: integer, format: int64, minimum: 1, nullable: true}
+        sourceMessageIds: {$ref: '#/components/schemas/ApprovalSources'}
+    ApprovedTask:
+      type: object
+      additionalProperties: false
+      required: [eventId, text, sourceMessageIds]
+      properties:
+        eventId: {type: integer, format: int64, minimum: 1}
+        text: {type: string, minLength: 1, maxLength: 500}
+        ownerId: {type: integer, format: int64, minimum: 1, nullable: true}
+        dueText: {type: string, format: date, nullable: true}
+        sourceMessageIds: {$ref: '#/components/schemas/ApprovalSources'}
     ApprovalResult:
       type: object
       required: [approvalId, toolCallId, decision, toolStatus, decidedAt, expiresAt]
@@ -1996,6 +2297,9 @@ components:
         decidedAt: {type: string, format: date-time}
         expiresAt: {type: string, format: date-time}
         message: {type: string}
+        changedFields:
+          type: array
+          items: {type: string}
     RejectApprovalRequest:
       type: object
       properties:

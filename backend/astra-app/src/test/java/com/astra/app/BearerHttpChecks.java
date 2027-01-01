@@ -39,6 +39,8 @@ final class BearerHttpChecks {
     assertThat(get(ME, user).path("data").path("account").asText()).isEqualTo("U008");
     assertThat(get(CONVERSATIONS, user).path("data").path("items").isArray()).isTrue();
 
+    verifyCandidates(admin);
+
     error(send(request(ME)), 401, "UNAUTHORIZED");
     error(send(request(ME).header("Authorization", "Bearer not-a-jwt")), 401, "UNAUTHORIZED");
     error(send(request(ME).header("Authorization", "Bearer " + tamperSignature(user))),
@@ -73,6 +75,25 @@ final class BearerHttpChecks {
     }
     get(CONVERSATIONS, user);
     verifyCors(user);
+  }
+
+  private void verifyCandidates(String admin) throws Exception {
+    String path = "/api/messages/candidates?conversationId=5&pageSize=1";
+    error(send(request(path)), 401, "UNAUTHORIZED");
+    error(send(request(path).header("Authorization", "Bearer " + admin)), 403, "FORBIDDEN");
+    String reader = login("U002");
+    JsonNode page = get(path, reader).path("data");
+    assertThat(page.path("total").asInt()).isPositive();
+    assertThat(page.path("items").size()).isEqualTo(1);
+    JsonNode item = page.path("items").get(0);
+    assertThat(item.path("type").asText()).isEqualTo("MESSAGE");
+    assertThat(item.path("conversationId").asLong()).isEqualTo(5);
+    for (String field : new String[] {"code", "label", "senderName", "sentAt", "conversationName"}) {
+      assertThat(item.path(field).asText()).as(field).isNotBlank();
+    }
+    JsonNode context = get("/api/messages/" + item.path("id").asLong(), reader).path("data");
+    assertThat(context.path("conversation").path("id").asLong()).isEqualTo(5);
+    assertThat(context.path("conversation").path("canSend").asBoolean()).isTrue();
   }
 
   private void verifyCors(String token) throws Exception {

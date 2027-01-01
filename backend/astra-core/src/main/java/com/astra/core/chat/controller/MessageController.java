@@ -3,6 +3,7 @@ package com.astra.core.chat.controller;
 import com.astra.common.api.ApiResponse;
 import com.astra.common.security.CurrentUser;
 import com.astra.core.api.CurrentUserProvider;
+import com.astra.core.chat.dto.ChatViews.MessageCandidatePage;
 import com.astra.core.chat.dto.ChatViews.MessageContext;
 import com.astra.core.chat.service.ChatQueryService;
 import com.astra.core.web.RequestIds;
@@ -21,6 +22,18 @@ public class MessageController {
   public MessageController(CurrentUserProvider currentUsers, ChatQueryService chats) {
     this.currentUsers = currentUsers;
     this.chats = chats;
+  }
+
+  @GetMapping("/api/messages/candidates")
+  public ApiResponse<MessageCandidatePage> candidates(
+      @RequestParam(required = false) String q,
+      @RequestParam(required = false) Long conversationId,
+      @RequestParam(defaultValue = "1") int page,
+      @RequestParam(defaultValue = "20") int pageSize,
+      HttpServletRequest request) {
+    CurrentUser actor = currentUsers.requireCurrent();
+    return ApiResponse.ok(RequestIds.of(request),
+        chats.searchMessages(actor, q, conversationId, page, pageSize));
   }
 
   @GetMapping("/api/messages/{messageId}")

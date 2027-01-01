@@ -1,13 +1,13 @@
-# Astra 数据库设计 v0.1（步骤 4）
+# Astra 数据库设计 · Iter 3
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | v0.1（步骤 4 交付，待评审） |
-| 日期 | 2026-12-27 |
-| 输入 | `docs/domain-model.md` v0.1、`docs/requirements.md` v0.1、`docs/ui-design.md` §2/§9 |
+| 版本 | Iter 3（已确认的目标，交付进度见验收门禁） |
+| 日期 | 2027-01-01 |
+| 输入 | `docs/domain-model.md`、`docs/requirements.md`、`docs/ui-design.md` §2/§9 |
 | 目标数据库 | MySQL 8.0.16+（InnoDB / utf8mb4 / utf8mb4_0900_ai_ci），开发库名 `astra` |
 | 交付文件 | `database/01_schema.sql`（DDL）、`database/02_seed_sample.sql`（样例数据）、`database/README.md`（导入说明） |
-| 状态 | Draft，待评审后进入步骤 5 OpenAPI 与步骤 6 技术方案 |
+| 状态 | Iter 3 审批参数由 Flyway V3 增量交付 |
 
 > 说明：本文描述表结构设计、模块归属、索引/约束与样例数据口径；运行时以 Flyway 迁移为准，`database/01_schema.sql` 为对应结构快照。
 
@@ -47,7 +47,7 @@
 | agent | `agent_skill` | Skill 预设（名称/说明/提示词模板/工具白名单 JSON/启停） |
 | agent | `agent_model_config` | OpenAI 兼容模型配置（单例 `config_key='default'`；无检索参数/Prompt 页字段） |
 | agent | `agent_session` | Agent 会话（仅本人；标题、上下文引用快照） |
-| agent | `agent_message` | Agent 会话消息（USER/ASSISTANT；用户消息可带 `@this` 结构化引用） |
+| agent | `agent_message` | Agent 会话消息（USER/ASSISTANT；用户消息可带 显式 结构化引用） |
 | agent | `agent_run` | Agent 一次运行（状态机、输入/输出消息、步数、错误、起止时间） |
 | agent | `agent_trace_event` | 执行过程事件（SSE 事件/时间线落库，按 `seq` 顺序回看） |
 | agent | `agent_tool_call` | Tool 调用（参数 JSON、只读标记、状态、结果摘要/脱敏数据） |
@@ -171,9 +171,9 @@ audit_log.actor_id ──> iam_user.id（可空=系统/登录失败等）
 ### 3.3 `astra-agent`
 
 #### `agent_skill`
-- 关键列：`name`（唯一）、`description`、`prompt_template`（TEXT）、`allowed_tools`（JSON 数组，P0 仅允许 5 个注册 Tool 名子集，应用层校验）、`enabled`、`created_by`。
+- 关键列：`name`（唯一）、`description`、`prompt_template`（TEXT）、`allowed_tools`（JSON 数组，P0 仅允许 6 个注册 Tool 名子集，应用层校验）、`enabled`、`created_by`。
 - P0 仅管理员维护；停用/不存在不可执行；Skill 不改变权限校验。P1 的个人 Skill 分享/审核/版本/使用次数等字段届时新增（本版不预建）。
-- 样例 3 条由原型 `seedSkills` 转换：工具白名单按新 5 个 Tool 重新映射（`analyze_event/summarize_conversation/draft_reply`），Prompt 模板用原型 `tpl`。
+- 样例 3 条由原型 `seedSkills` 转换：工具白名单保留迁移前显式授权（`analyze_event/summarize_conversation/draft_reply`），Prompt 模板用原型 `tpl`。
 
 #### `agent_model_config`
 - 关键列：`config_key`（唯一，`default` 单例）、`base_url`、`model`、`api_key_encrypted`、`temperature`、`max_tokens`、`timeout_seconds`、`updated_by`。
@@ -185,12 +185,12 @@ audit_log.actor_id ──> iam_user.id（可空=系统/登录失败等）
 - 关键列：`user_id`、`title`、`context_refs`（JSON，最近上下文引用快照）；按用户隔离；索引 `(user_id,updated_at)`。
 
 #### `agent_message`
-- 关键列：`session_id`、`message_role`（`USER/ASSISTANT`）、`message_content`（MEDIUMTEXT）、`context_refs`（JSON，用户消息的 `@this` 结构化引用，可空）；索引 `(session_id,created_at,id)` 支持顺序读取。
+- 关键列：`session_id`、`message_role`（`USER/ASSISTANT`）、`message_content`（MEDIUMTEXT）、`context_refs`（JSON，用户消息的 显式 结构化引用，可空）；索引 `(session_id,created_at,id)` 支持顺序读取。
 - 用户消息与运行通过 `agent_run.input_message_id` 关联，助手最终消息通过 `agent_run.output_message_id` 关联（避免循环外键依赖）。
 
 #### `agent_run`
 - 关键列：`session_id`、`user_id`、`skill_id`（可空）、`run_status`（`RUNNING/WAITING_APPROVAL/SUCCEEDED/FAILED/CANCELLED/TIMEOUT`）、`input_message_id`、`output_message_id`、`context_refs`、`step_count`、`error_code/error_message`、`started_at/ended_at`。
-- 约束/规则：同一会话同一时间最多一个活跃 Run（`RUNNING/WAITING_APPROVAL`，应用层锁/事务校验）；步数/超时由 Harness 控制并记录到 `step_count/error_*`。
+- 约束/规则：同一用户跨会话同时最多一个活跃 Run（`RUNNING/WAITING_APPROVAL`，应用层锁/事务校验）；步数/超时由 Harness 控制并记录到 `step_count/error_*`。
 - 索引：`(session_id,started_at)`、`(user_id,started_at)`、`run_status`、`skill_id`、输入/输出消息。
 
 #### `agent_trace_event`
@@ -206,6 +206,13 @@ audit_log.actor_id ──> iam_user.id（可空=系统/登录失败等）
 - 规则：仅 Run 所属用户可审批；一次审批只允许一次有效决策（幂等）；用户确认后写入领域表并记审计，取消/超时不得写入；审批执行写入在事务中，失败回滚不产生半成品。
 
 ---
+
+### 3.3.1 Iter 3 迁移（V3）
+
+- `agent_tool_call.arguments` 保留原始提案；允许缺少待补字段。`agent_tool_approval` 新增 `approved_arguments JSON NULL`。仅本人有效确认后保存经规范化的完整参数，与决定同事务、不可变。未决、拒绝、过期及迁移前历史行保持 NULL。修改字段由原提案与批准版本比对，审计及 SSE 不保存完整参数。不得自动回填或重新执行历史批准单。
+- 上线前排空旧版本活跃写入并核查待审单；对仍有效的待审提案，确认时重新校验并写入批准版本。执行方不能用 NULL 回退执行原稿。按 `V3__approval_arguments.sql` 增量迁移，保留 V1/V2，同步独立建库快照与集成夹具。验证空库、V2 升级、旧记录可读、重复启动。回退前停止写入、核对在途决定，保留新增列和已批准值。
+- 用户级互斥：在同一短事务内先按固定顺序锁定该用户 `agent_session` 行集合（含目标行，MySQL RR、用户索引范围锁），再用当前读检查该用户的 RUNNING/WAITING_APPROVAL、校验归属并插入；冲突整体回滚。所有创建路径同序，禁止只锁当前会话或依赖进程内标志。并发开新会话、删会话、死锁重试需实测，锁内不得请求模型。
+- 消息快照复用 `idx_chat_message_conversation_time`，以 EXPLAIN 验证范围扫描。`query_workbench` 沿用字符串工具名和 JSON 白名单，不改存量 Skill 授权。卡片不建历史快照表，摘要不持久化整批原文或跨进程检查点。
 
 ## 4. 状态与枚举落库映射
 
@@ -266,7 +273,7 @@ audit_log.actor_id ──> iam_user.id（可空=系统/登录失败等）
 
 ### 7.1 来源与转换口径
 
-由 `prototype/chat-data.js`、`prototype/A/events.js` 与原型种子状态（`fusion-store.js` 的 `seedThreads/seedSkills/seedAudit`）用脚本转换生成；原型文件保持只读未改动。
+开发与测试直接使用 [02_seed_sample.sql](../database/02_seed_sample.sql)。下表记录当初转换样例数据时的字段来源，仅供核对数据沿革；导入不依赖已移除的脚本或双栏静态稿。
 
 | 来源 | 目标表 | 数量 | 转换说明 |
 |---|---|---|---|
@@ -281,7 +288,7 @@ audit_log.actor_id ──> iam_user.id（可空=系统/登录失败等）
 | catalog 后续答复 mids | `wb_question_reply` | 部分 | 首条之后的 mids 写答复记录（消息已存在、未被占用时）；跳过 8 条无 `mid` 的模拟回复（见 §7.2） |
 | seedThreads（`Q-101`~`Q-114`） | `wb_question_thread` / `_source_message` / `_reply` | 14 | 保留事件/标题/问题/提问人/处理人/状态/kind/topic/dept/resolvedAt/verify；来源 anchors 与回复 mids 写入关联；原型 `replies` 中 `mid` 存在于消息表时才写 `wb_question_reply` |
 | `A/events.js` tasks | `wb_task` / `_source_message` | 27 / 38 | `doneMid` 有效 → `COMPLETED`；有 owner → `ASSIGNED`；否则 `UNCONFIRMED`；`due/dueMid/doneMid/ackMid/origin` 映射来源消息 |
-| 原型 `seedSkills` | `agent_skill` | 3 | Prompt 模板取 `tpl`；`allowed_tools` 按 P0 5 个 Tool 重新映射（SK-1: analyze_event+summarize_conversation；SK-2: analyze_event+draft_reply；SK-3: analyze_event+summarize_conversation）；`status` 映射 `enabled` |
+| 原型 `seedSkills` | `agent_skill` | 3 | Prompt 模板取 `tpl`；`allowed_tools` 保留既有子集（SK-1: analyze_event+summarize_conversation；SK-2: analyze_event+draft_reply；SK-3: analyze_event+summarize_conversation）；`status` 映射 `enabled` |
 | 原型 `seedAudit` | `audit_log` | 5 | 动作映射 `QUESTION_RESOLVED / QUESTION_REPLIED`；`Q-xxx` 写入 `target_code`，并映射问题内部 id 写入 `target_id`（如 `Q-102` → `target_id=21, target_code='Q-102'`） |
 | 新增配置 | `agent_model_config` | 1 | `config_key=default`，DeepSeek 兼容地址/模型名；`api_key_encrypted` 为占位字符串，需服务端加密后覆盖 |
 

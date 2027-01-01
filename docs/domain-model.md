@@ -1,10 +1,10 @@
-# Astra 领域模型与模块边界 v0.1
+# Astra 领域模型与模块边界 · Iter 3
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | v0.1（步骤 2 初稿，待团队评审） |
-| 日期 | 2026-12-27 |
-| 输入 | `docs/requirements.md`、`docs/prototype-inventory.md` |
+| 版本 | Iter 3（已确认的目标，交付进度见验收门禁） |
+| 日期 | 2027-01-01 |
+| 输入 | [需求规格](requirements.md)；静态稿不定义业务规则 |
 | 目标 | 明确业务概念、聚合与规则、模块边界与依赖方向，作为数据库设计、API 设计、技术方案与并行分工的直接输入 |
 
 > 约定：本文只描述领域与模块边界，不写表结构 DDL、接口路径/字段、Java 类名细节。具体表结构在步骤 4 设计，接口在步骤 5 设计。
@@ -17,7 +17,7 @@
 
 - **后端**：Spring Boot 3 + Maven 多模块的**模块化单体**（单进程、单数据库实例、按模块分表），不拆微服务；未来需要时可按本模块边界拆分。
 - **前端**：Vue 3 + TypeScript + Vite 独立工程（`astra-web`），只通过 REST/SSE 与后端交互，不包含业务规则。
-- **Agent**：一个通用 Agent 运行时 + 全局弹窗；场景能力全部通过 Tool 提供。
+- **Agent**：一个通用 Agent 运行时 + 业务左栏；场景能力全部通过 Tool 提供。
 
 ### 1.2 Maven 模块与职责
 
@@ -169,7 +169,9 @@
   - `EventEvidence`、`QuestionThread`、`Task` 至少关联一条当前用户可读消息（或由可读消息派生）才返回；
   - 没有关联消息的独立问题仅创建者/被指派者可视为可见（P0 样例均有 anchor 消息）。
 - **Event 可见**：该事件至少有一条可见的 `EventEvidence`（或可见的问题/任务来源）；详情中只返回可见的部分。
-- **“与我相关”**：`QuestionThread.askedBy = 当前用户` 或 `assigneeId = 当前用户`，或 `Task.ownerId = 当前用户`（与原型 `A/events.js` 的 related 口径一致）。
+- **“与我相关”**：`QuestionThread.askedBy = 当前用户` 或 `assigneeId = 当前用户`，或 `Task.ownerId = 当前用户`。
+- **快捷筛选**：`awaitingReply` 要求 assigneeId 为本人且状态为 OPEN、REOPENED 或 PARTIAL；`myTasks` 要求 ownerId 为本人且未完成。先按可见性裁剪，再按关键词和快捷条件筛选，按列表行计数，最后分类分页。详情的「只看我的任务」仅按 ownerId。匹配数组按详情顺序给出，不因行的首个标签而遗漏其他匹配。
+- **可见关系**：事件下问题与任务并列，答复从属于单个问题。不得按相同来源消息建立问题和任务的从属关系。处理经过只从可见的实际记录派生。问题没有可见原话时用问题正文及提问时间，不虚构原消息链接。跨会话答复按答复目标会话独立裁剪，不能从全局状态推断隐藏答复数量。
 - **工作台读模型计算（BFF）**：不落库（或仅缓存），由 `WorkbenchQueryService` 实时组合：
   - 列表行：事件 id/编号/标题、待处理标签（等我答/等对方答/我要做）、进展摘要/问题摘要、下一步、责任人、证据时间、相关标记；
   - 详情：事件当前进展（取可见证据按规则汇总）、下一步、责任人、事件进展列表、问题与协作、任务与待办（含个人待办）、消息证据（可按会话/类型/时间展示）；
@@ -214,18 +216,19 @@
 
 | 实体 | 关键属性 | 规则 |
 |---|---|---|
-| `AgentSession`（聚合根） | id、userId、title、contextRefs（创建/最近上下文引用快照）、createdAt、updatedAt | 仅本人可访问；关闭弹窗后保留会话历史；可新建/删除；不同用户隔离 |
-| `AgentMessage` | id、sessionId、role(`USER`/`ASSISTANT`)、content、runId（助手消息关联）、createdAt | 保存对话可见文本；用户消息可含 `@this` 的结构化 contextRef（不解析为权限） |
-| `AgentRun` | id、sessionId、userId、skillId（可空，默认技能可由配置决定）、status、inputMessageId、contextRefs、startedAt、endedAt、errorCode、errorMessage、stepCount | 一次用户请求对应一个 Run；状态：`RUNNING / WAITING_APPROVAL / SUCCEEDED / FAILED / CANCELLED / TIMEOUT`；同一会话同一时间最多一个 RUNNING/WAITING_APPROVAL；有最大步数/超时保护 |
+| `AgentSession`（聚合根） | id、userId、title、contextRefs（创建/最近上下文引用快照）、createdAt、updatedAt | 仅本人可访问；保留会话历史；可新建/删除；不同用户隔离 |
+| `AgentMessage` | id、sessionId、role(`USER`/`ASSISTANT`)、content、runId（助手消息关联）、createdAt | 保存对话可见文本；用户消息可含 显式选择的结构化 contextRef（不解析为权限） |
+| `AgentRun` | id、sessionId、userId、skillId（可空，空时通用六工具）、status、inputMessageId、contextRefs、startedAt、endedAt、errorCode、errorMessage、stepCount | 一次用户请求对应一个 Run；状态：`RUNNING / WAITING_APPROVAL / SUCCEEDED / FAILED / CANCELLED / TIMEOUT`；同一用户跨会话同时最多一个 RUNNING/WAITING_APPROVAL；有最大步数/超时保护 |
 | `AgentTraceEvent` | id、runId、seq、type、payload（脱敏 JSON）、createdAt | 记录可回看的执行过程：`run_started`、`status`、`text_delta`/`text`、`tool_call`、`tool_result`、`approval_required`、`approval_decided`、`error`、`run_finished` 等；不保存模型私有推理原文（只存对外状态摘要） |
 | `ToolCall`（`agent_tool_call`） | id、runId、toolName、arguments（JSON）、status、readOnly、resultSummary、resultData（脱敏/引用摘要，可空）、errorMessage、createdAt、startedAt、endedAt | 状态：`PROPOSED → PENDING_APPROVAL → APPROVED → EXECUTING → SUCCEEDED/FAILED`；只读 Tool 直接 `EXECUTING`；主动拒绝 → `REJECTED`，待审批时过期或取消 Run → `CANCELLED`；参数按 Tool schema 校验；执行上下文始终绑定当前登录用户 |
-| `ToolApproval`（`agent_tool_approval`） | id、toolCallId、userId、decision（`APPROVED`/`REJECTED`）、decidedAt、note（可空） | 仅 Run 所属用户可审批；一次 ToolCall 只允许一次有效决策（幂等：重复确认返回已处理结果）；确认后才真正执行写入 Tool；拒绝/超时返回拒绝结果给 Agent；全部写入审批与结果记审计 |
-| `AgentContextRef`（值对象） | type(`EVENT`/`QUESTION`/`CONVERSATION`/`MESSAGE`)、id | 前端传 `@this` 对应的类型与 id；服务端按当前用户重新校验可见性并解析；伪造/越权上下文一律拒绝；不能仅信任前端文本 |
+| `ToolApproval`（`agent_tool_approval`） | id、toolCallId、userId、decision（`APPROVED`/`REJECTED`）、decidedAt、approvedArguments（最终参数）、note（可空） | 仅 Run 所属用户可审批；一次 ToolCall 只允许一次有效决策（幂等：同参重试返回原结果，异参冲突）；确认后才真正执行写入 Tool；拒绝/超时返回拒绝结果给 Agent；全部写入审批与结果记审计 |
+| `AgentContextRef`（值对象） | type(`EVENT`/`QUESTION`/`CONVERSATION`/`MESSAGE`)、id | 前端传 显式选择的类型与 id；服务端按当前用户重新校验可见性并解析；伪造/越权上下文一律拒绝；不能仅信任前端文本 |
 
-#### 3.4.3 Tool 注册表（P0 五个）
+#### 3.4.3 Tool 注册表（P0 六个）
 
 | Tool 名 | 只读/写入 | 执行的领域服务（跨模块调用） | 关键权限/规则 |
 |---|---|---|---|
+| `query_workbench` | 只读 | `astra-workbench` 的 `WorkbenchQueryService` 查询端口 | 限类型、分类、快捷筛选、词及分页；与工作台口径一致，仅返回授权事实和结构化引用 |
 | `analyze_event` | 只读 | `astra-workbench` 的 `WorkbenchQueryService`（事件详情/分析视图） | 只返回当前用户可见的事件/证据/问题/任务；忽略/拒绝不可见 eventId |
 | `summarize_conversation` | 只读 | `astra-core` 的 `MessageQuery`（可见消息）+ LLM 总结 | 仅当前用户所属会话；可选 `messageIds` / `timeRange`；结果附引用消息编号或明确缺项 |
 | `draft_reply` | 只读（生成草稿） | `astra-workbench` / `astra-core` 上下文查询 + LLM | 只生成草稿不发送；引用必须为当前用户可见消息；可在结果附建议受众/证据 |
@@ -238,18 +241,22 @@
 
 #### 3.4.4 Harness 核心流程
 
-1. 校验当前用户 `ACTIVE` 且非 `ADMIN`；解析 `@this` 的 `AgentContextRef`（服务端校验可见性）。
+1. 校验当前用户 `ACTIVE` 且非 `ADMIN`；解析可见引用并在用户维度互斥创建 Run。按 `(type,id)` 去重，省略继承、空数组清除、非空替换；新对话默认空。
 2. 创建/复用 `AgentSession`，保存用户消息 `AgentMessage`，创建 `AgentRun`。
-3. 选择 Skill（入口默认或允许指定），确定 Tool 白名单与 Skill 提示词模板 + 基础提示词。
+3. 未指定 Skill 时允许全部六个工具；显式指定时校验启用状态并仅取其白名单。既有 Skill 不自动扩权。
 4. 进入循环（受最大步数/超时/Token 上限限制）：
    - 调用 OpenAI 兼容接口（流式，`base_url/model/api_key/temperature/max_tokens/timeout` 来自 `ModelConfig`）；
    - 若模型返回普通文本：流式输出并结束；
-   - 若返回 Tool 调用：校验 Tool 在 Skill 白名单且参数符合 schema；只读 Tool 直接调用领域服务；写入 Tool 创建 `ToolCall(PENDING_APPROVAL)` 与 `ToolApproval`，Run 置 `WAITING_APPROVAL`，发送审批卡片事件后挂起；
+   - 若返回 Tool 调用：校验 Tool 在有效白名单且参数符合对应只读或写入提案 schema；只读 Tool 直接调用领域服务；写入 Tool 创建 `ToolCall(PENDING_APPROVAL)` 与 `ToolApproval`，Run 置 `WAITING_APPROVAL`，发送审批卡片事件后挂起；
    - 审批结果：
-     - 用户确认：`ToolApproval=APPROVED` → 执行写入领域服务（服务端再次校验权限/参数）→ 写 `ToolCall` 结果/审计 → 把结果追加给模型继续循环；
+     - 本人补全并确认，事务保存最终参数与决定：`ToolApproval=APPROVED` → 执行写入领域服务（服务端再次校验权限/参数）→ 写 `ToolCall` 结果/审计 → 把结果追加给模型继续循环；
      - 用户拒绝：`ToolApproval=REJECTED` → `ToolCall(REJECTED)` → 把拒绝结果返回模型继续（或结束）；
      - 待审批时过期或取消 Run：`ToolApproval=REJECTED` → `ToolCall(CANCELLED)`，不执行写入。SSE 断连不改变审批状态。
 5. 运行完成/失败/超时：更新 `AgentRun`、写入最终 `AgentMessage`、发送终止 SSE 事件、落 `AgentTraceEvent`，记录审计摘要。
+
+**两阶段写入参数**：提案只接收该工具的已知字段，缺少必填值可以待补。非法 ID、越权、错误类型不作为缺失值放行。审批单固定工具和本人，编辑仅修改未提交表单。确认时校验完整参数与关系，失败不消费审批；成功后最终参数不可变，模型不能覆盖。执行者只从该批准版本取值。过期或取消不能转回待审批。
+
+**引用边界**：输入引用只有事件、问题、会话和消息；输出 `ToolReference` 还允许任务，必须携带可见父事件。只读卡片不是输入引用，点击只导航。历史回答时间与当前概览更新时间分开，复查可见性后再展示。
 
 #### 3.4.5 P1 扩展（本次不建表/不实现）
 
@@ -288,8 +295,8 @@
 | `MessageKind` | `TEXT` | P0 仅文本 |
 | `AgentRunStatus` | `RUNNING`、`WAITING_APPROVAL`、`SUCCEEDED`、`FAILED`、`CANCELLED`、`TIMEOUT` | 运行态 |
 | `ToolCallStatus` | `PROPOSED`、`PENDING_APPROVAL`、`APPROVED`、`REJECTED`、`EXECUTING`、`SUCCEEDED`、`FAILED`、`CANCELLED` | 只读 Tool 跳过审批；主动拒绝为 `REJECTED`，待审批时过期或取消 Run 为 `CANCELLED` |
-| `ToolApprovalDecision` | `APPROVED`、`REJECTED` | 用户本人在弹窗确认/取消 |
-| `ApprovalMode`（Tool 定义） | `READ_ONLY`（自动执行）、`WRITE_REQUIRES_APPROVAL`（挂起确认） | P0 5 个 Tool 的读写属性见 §3.4.3 |
+| `ToolApprovalDecision` | `APPROVED`、`REJECTED` | 用户本人在左栏确认/取消 |
+| `ApprovalMode`（Tool 定义） | `READ_ONLY`（自动执行）、`WRITE_REQUIRES_APPROVAL`（挂起确认） | P0 6 个 Tool 的读写属性见 §3.4.3 |
 
 ### 4.2 问题单与任务
 
@@ -352,11 +359,11 @@
 - 若引用的是非本会话证据/不可读消息 → 在步骤 2 拒绝，不发送、不改状态。
 - 模块边界：core 的 `POST /api/conversations/{conversationId}/messages` 只发送普通聊天消息（无 `questionId`）；绑定问题并推进状态只能走 `POST /api/workbench/replies`，由 workbench 编排 core 消息服务与自身问题表，避免 core 反向依赖/写入 `wb_*`。
 
-### 5.4 Agent 事件分析（`@this` 只读）
+### 5.4 Agent 事件分析（显式引用，只读）
 
 ```
-前端 Agent 弹窗输入 "@this 分析当前进展" + contextRef{type:EVENT, id:2}
-→ POST /api/agent/sessions/{id}/runs（SSE 流式响应，或先建 run 再订阅流）
+前端左栏选择事件并提问“分析当前进展” + contextRef{type:EVENT, id:2}
+→ POST /api/agent/sessions/{id}/runs（先建 Run，再按 runId 订阅流）
 → astra-agent:
   校验用户 ACTIVE/非 ADMIN → 解析 contextRef（调用 workbench 校验事件可见）
   → 创建 AgentRun / 绑定 Skill + 工具白名单
@@ -375,10 +382,10 @@
 → LLM 返回 tool_call create_task(...)
 → Tool 定义 readOnly=false → 创建 ToolCall(PENDING_APPROVAL) + ToolApproval(PENDING)
 → Run 置 WAITING_APPROVAL；SSE 发送 approval_required {approvalId, tool, 摘要}
-→ 前端弹窗展示确认卡片（工具名、事件/任务文本、负责人、关联消息）
+→ 前端左栏获取并展示可编辑审批卡片（工具名、事件/任务文本、负责人、关联消息）
 → 用户点击「确认执行」：POST /api/agent/approvals/{id}/confirm（JWT 必须为 Run 所属用户）
-    → 校验审批人/单次有效/未过期 → ToolApproval=APPROVED, ToolCall=APPROVED
-    → 执行 TaskCommandService.create(CurrentUser, args)（再次校验权限/事件/负责人）
+    → 校验审批人/单次有效/未过期/最终参数及权限，保存 approvedArguments → ToolApproval=APPROVED, ToolCall=APPROVED
+    → 执行 TaskCommandService.create(CurrentUser, approvedArguments)（再次校验权限/事件/负责人）
     → 成功：ToolCall=SUCCEEDED，写审计 TASK_CREATED + AGENT_TOOL_APPROVED；记录 trace
     → Run 恢复：将结果回给 LLM 继续生成最终答复（SSE 继续流）
     → 若执行失败：ToolCall=FAILED，事务回滚无半成品；结果回给 LLM/报错
@@ -386,7 +393,7 @@
    把拒绝结果回给 LLM（Run 可继续说明未执行）并写审计
 ```
 
-- 审批只能由 Run 所属用户操作；同向重试返回原决策且不重复执行。反向请求、过期或取消 Run 后提交返回 `409 APPROVAL_ALREADY_DECIDED`。待审批时过期或取消 Run 记录 `ToolApproval=REJECTED` 与 `ToolCall=CANCELLED`。
+- 审批只能由 Run 所属用户操作；同向同参重试返回原决策且不重复执行，异参确认返回 `409 CONFLICT`。反向请求、过期或取消 Run 后提交返回 `409 APPROVAL_ALREADY_DECIDED`。待审批时过期或取消 Run 记录 `ToolApproval=REJECTED` 与 `ToolCall=CANCELLED`。
 - 写入 Tool 的实际执行必须复用 `workbench` 的领域命令服务，不在 Agent 模块直接写 workbench 表。
 
 ### 5.6 管理员配置与审计
@@ -412,7 +419,7 @@
 | `astra-workbench` | `QuestionCommandService` / `TaskCommandService` / `PersonalTodoService` / `WorkbenchReplyService` | controller、agent | 问题/任务创建、个人待办、答复编排 |
 | `astra-agent` | `AgentChatService` / `AgentApprovalService` | controller | 发起/恢复 Agent 运行（SSE）、审批 |
 | `astra-agent` | `SkillAdminService` / `ModelConfigService` | admin controller | Skill 与模型配置管理 |
-| `astra-agent` | `ToolRegistry` | 内部 | 注册/查找 ToolDefinition + Handler；P0 注册 5 个工具 |
+| `astra-agent` | `ToolRegistry` | 内部 | 注册/查找 ToolDefinition + Handler；P0 注册 6 个工具 |
 
 ### 6.2 并行开发依赖顺序（降低互相阻塞）
 
@@ -428,7 +435,7 @@
 
 - 消息幂等唯一约束（DB 唯一索引或等价的 Redis+DB 方案，DB/技术方案阶段定）。
 - 审批单次有效，ToolCall 状态机乐观锁/条件更新，防并发重复执行写入。
-- 同一 `AgentSession` 同时只允许一个活跃 Run（`RUNNING/WAITING_APPROVAL`）。
+- 同一用户跨 Agent 会话 同时只允许一个活跃 Run（`RUNNING/WAITING_APPROVAL`）。
 - `PersonalTodo` 对 `(userId, taskId)` 唯一。
 - 单聊会话对无序用户对 `(minUserId,maxUserId)` 唯一（业务唯一约束，DB 层用唯一键/方向字段实现）。
 - 所有写用例在服务端从 `CurrentUser` 取身份，禁止信任请求体里的 actorId 用于权限判断。
@@ -446,7 +453,7 @@
 | agent | `agent_skill`、`agent_model_config`、`agent_session`、`agent_message`、`agent_run`、`agent_trace_event`、`agent_tool_call`、`agent_tool_approval` | 运行/审批/轨迹查询索引；P1 个人记忆/个人 Skill 字段待后续 |
 | P1（预留，不建表） | `wb_review_*`（报告快照/补充）、`dash_*`（如需物化）、`user_preference`、`user_memory` | 后续迭代 |
 
-**样例数据导入**：`chat-data.js`（用户/会话/成员/消息）与 `A/events.js`（事件/问题/任务/证据关系/样例问题单）在 DB 设计后转为 `tools/sql/seed-*.sql` 作为测试样例；不把原型 localStorage/模拟字段带入表结构。
+**样例数据导入**：开发与测试使用 [SQL 样例](../database/02_seed_sample.sql)，来源及映射见[数据库设计 §7](database-design.md)。静态稿不提供业务数据。
 
 ---
 
@@ -485,5 +492,5 @@
 ## 10. 下一步
 
 1. 评审本文件，重点确认 §8 的 D-01～D-10 与模块边界是否接受（尤其 `astra-core` / `astra-workbench` 的职责切分与 Tool 接口归属）。
-2. 进入步骤 3：**原型评审/页面与交互设计（Figma 输入）**，以 `docs/requirements.md` 和本领域模型为准；旧原型仅作视觉/文案参考。
+2. **页面与交互设计**以 `docs/requirements.md` 和本领域模型为准；双栏视觉参考见[图号索引](prototype-inventory.md)。
 3. 同步开展步骤 4（数据库设计，按 §7 实体与模块归属）与步骤 5（OpenAPI 契约），两边用 §5 的关键用例做交叉校验。

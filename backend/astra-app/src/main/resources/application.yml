@@ -61,8 +61,11 @@ astra:
   llm:
     key-secret: ${ASTRA_LLM_KEY_SECRET:dev-only-change-me-astra-llm-key-secret}
   agent:
-    max-steps: ${ASTRA_AGENT_MAX_STEPS:8}
+    max-steps: ${ASTRA_AGENT_MAX_STEPS:16}
     run-timeout-seconds: ${ASTRA_AGENT_RUN_TIMEOUT_SECONDS:120}
+    summary-timeout-seconds: ${ASTRA_AGENT_SUMMARY_TIMEOUT_SECONDS:900}
+    summary-context-tokens: ${ASTRA_AGENT_SUMMARY_CONTEXT_TOKENS:8192}
+    summary-max-calls: ${ASTRA_AGENT_SUMMARY_MAX_CALLS:2048}
     approval-ttl-minutes: ${ASTRA_AGENT_APPROVAL_TTL_MINUTES:10}
     thread-pool-size: ${ASTRA_AGENT_THREAD_POOL_SIZE:4}
     thread-pool-queue: ${ASTRA_AGENT_THREAD_POOL_QUEUE:50}

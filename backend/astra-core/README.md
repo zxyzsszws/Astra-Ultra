@@ -1,25 +1,40 @@
 # astra-core
 
-群聊与基础服务模块（`backend/astra-core`）。当前交付 [ITER 1][core]（#15）生产服务：
-六个 `core.api` 接口的可注入实现、消息发送幂等（BR-13）、登录/通讯录/会话/消息/上下文/SSE 的 HTTP 接口。
+群聊与基础服务模块（`backend/astra-core`）。当前交付 [ITER 1][core]（#15）生产服务、M4 系统管理接口与
+Iter 3 C1/C2（#54/#53）：消息稳定快照分页、消息候选搜索、会话按名称/编号查找、`canSend` 与原文定位权限复核。
 
 ## 生产 Bean（供 Agent / Workbench / App 注入）
 
-| 接口 | 实现 | 说明 |
+| 接口/服务 | 实现 | 说明 |
 |---|---|---|
 | `CurrentUserProvider` | `identity.service.CurrentUserServiceImpl` | `requireActive(userId)` 每次从 `iam_user` 读取当前状态与角色（停用抛 `AUTH_ACCOUNT_DISABLED`，#7 契约）；`requireCurrent()` 从 SecurityContext 取请求身份后重读库。异步任务（如 Agent Run 所有人）直接传 userId，不依赖请求线程。 |
 | `AuditService` | `audit.service.AuditServiceImpl` | 只追加 `audit_log`；加入调用者事务（发送与审计同事务回滚）。 |
 | `UserDirectoryQuery` | `identity.service.DirectoryService` | 批量用户资料（管理员不进业务目录）；`requireActiveBusinessUser` 校验活跃业务用户。 |
 | `ConversationQuery` | `chat.service.ConversationQueryImpl` | 成员资格校验：非成员/不存在 404，管理员 403（#8 契约），停用 401 专用码。 |
-| `MessageQuery` | `chat.service.MessageQueryImpl` | `findVisible` 按成员裁剪；`visibleMessages` 取最近 limit 条升序返回（[from,to) 窗口）。 |
+| `MessageQuery` | `chat.service.MessageQueryImpl` | `findVisible` 按成员裁剪；`visibleMessages` 取最近 limit 条升序返回（[from,to) 窗口）；`visiblePage` 提供稳定快照分页（Iter 3 C1，见下）。 |
 | `MessageCommand` | `chat.service.MessageCommandImpl` | BR-13 幂等发送（见下）；事务提交后才推送 SSE。 |
-| 其他 | `JwtTokenService`（HS256 签发/校验）、`AuthService`（登录）、`ChatQueryService`（列表/详情/游标分页/上下文/单聊）、`ChatStreamService`（SSE）、`ChatEventBus`（进程内事件） | |
+| 系统管理 | `admin.service.AdminUserService`、`admin.service.AuditQueryService`、`admin.service.AdminGuard` | 管理员身份服务层复核（每次读库，非 ADMIN 403）；用户查询/统计、启停、角色修改与保护规则；审计只读筛选分页。 |
+| 其他 | `JwtTokenService`（HS256 签发/校验）、`AuthService`（登录）、`ChatQueryService`（会话列表/详情/游标分页/上下文候选/单聊）、`MessagePageCursorCodec`（快照游标签名）、`ChatStreamService`（SSE）、`ChatEventBus`（进程内事件） | |
 
 ## HTTP 接口
 
 `POST /api/auth/login`（BCrypt；密码正确且停用 → 401 `AUTH_ACCOUNT_DISABLED`；账号不存在/密码错误 → 401 `UNAUTHORIZED` 统一文案）、`GET /api/auth/me`、`POST /api/auth/logout`；
 `/api/directory/*`（部门/人员搜索/资料卡含共同群聊/群聊列表）；
-`GET /api/conversations`（filter=all/group/dm/at + q 搜索 + 分页）、`POST /api/conversations/direct`（获取或创建单聊，`direct_key` 唯一）、`GET /api/conversations/{id}`、`GET|POST /api/conversations/{id}/messages`（游标分页；发送支持 `X-Idempotency-Key`）、`GET /api/messages/{id}`（前后上下文）、`GET /api/chat/stream`（SSE）。
+`GET /api/conversations`（filter=all/group/dm/at + q 搜索名称/编号/最近摘要 + 分页）、`POST /api/conversations/direct`（获取或创建单聊，`direct_key` 唯一）、`GET /api/conversations/{id}`（含 `canSend`）、`GET|POST /api/conversations/{id}/messages`（游标分页；发送支持 `X-Idempotency-Key`）、`GET /api/messages/candidates`（消息候选：q/会话筛选/分页）、`GET /api/messages/{id}`（前后上下文，定位前复核权限）、`GET /api/chat/stream`（SSE）。
+
+Iter 3 C1/C2 增量（`#54`/`#53`）：
+
+- `MessageQuery.visiblePage(actor, conversationId, fromInclusive, toExclusive, cursor, limit)` 返回 `Page(items, nextCursor, hasMore)`。`items` 按 `(sentAt DESC, id DESC)`；首页短事务（`REQUIRES_NEW`）按发送同序锁会话行并取已提交最大 ID 作为快照上界，释放锁后按 `(sent_at,id)` 键集读取；`limit` 1～100。游标 HMAC 签名绑定 actor/会话/窗口/上界/排序版本/锚点；每页重新校验活跃业务用户与成员。详见 `MessageQuery` Javadoc 与 `#54`。
+- 会话列表/详情/消息上下文返回服务端计算的 `canSend`（实时调用 `ConversationQuery.requireWritable`；不可写为 false，鉴权错误向上抛出）。
+- `GET /api/messages/candidates`：仅返回当前用户为成员的会话中的消息；`q` 匹配消息编号或正文，`conversationId` 限定会话；无关键词按 `(sent_at DESC, id DESC)`；先成员过滤，再计数、分页、摘要；返回 MESSAGE 候选（发言人、会话名、时间、摘录）。
+- `GET /api/messages/{messageId}` 读取前后上下文后在返回前再次复核成员/角色；撤权或删除成员后 404，不返回正文。
+
+管理员接口（生产安全链限制 `/api/admin/**` 为 `ADMIN`）：
+
+- `GET /api/admin/users`：q/role/status 筛选 + 分页；`stats` 为全量账号统计（角色统计包含停用账号），`total` 为筛选后总数。
+- `PATCH /api/admin/users/{userId}/status`：启用/停用；内置管理员不可停用、当前登录账号不可停用；任何导致启用管理员为 0 的变更返回 409。
+- `PATCH /api/admin/users/{userId}/role`：修改角色；不能移除最后一个启用中的管理员（409）；当前管理员修改自身角色且仍有其他管理员时允许，旧令牌下一次请求按数据库新角色判断。
+- `GET /api/admin/audit-logs`：from/to、actorId、actionType、q、分页；只读；不查询消息表，`detail` 仅返回安全字段白名单。
 
 ## BR-13 幂等（技术方案 §3.4）
 
@@ -28,6 +43,30 @@
 - 内容窗口：60 秒桶内同正文+同引用去重（`created_at` 实际时间差校验）；intent 指纹为 `[conversationId, replyTo|0, content, 升序去重 mentions, intent]` JSON 的 SHA-256。
 - 新消息/提及/去重记录/会话 `last_message_at`/`MESSAGE_SENT` 审计同一事务；`TransactionSynchronization.afterCommit` 后才发布 `message.created`/`conversation.updated`。
 - 普通 chat 发送 intent 固定 `chat`、不接收 questionId（#15/FR-MSG-10）；workbench 答复用 `wb:<qid>:<evidence>` intent 在其自身事务内调用。
+
+## Iter 3 稳定消息分页（#54 / 技术方案 §4.5）
+
+- 公开端口：`MessageQuery.visiblePage(...)` → `MessageQuery.Page(items, nextCursor, hasMore)`；`MessageQuery` 上为带 `UnsupportedOperationException` 的默认方法（不提供绕过权限的降级实现，旧实现/测试替身可编译）；生产实现 `MessageQueryImpl` 覆写。保留 `visibleMessages` 与原聊天游标分页。
+- 首读：`TransactionTemplate(REQUIRES_NEW)` 内 `chat_conversation ... FOR UPDATE`（与发送同一行锁顺序）→ `SELECT MAX(id) FROM chat_message WHERE conversation_id=?` 当前读取得快照上界 → 提交释放；任何页面读取/装配/模型调用都不在锁内。
+- 后续：`id <= 上界` 且 `(sent_at, id) < (anchorSentAt, anchorId)`，`ORDER BY sent_at DESC, id DESC LIMIT limit+1`；`hasMore = fetched.size() > limit`，末页 `nextCursor=null`。同时间按 id 继续，日/月窗按 Asia/Shanghai 转 DATETIME(3)。
+- 索引：`SELECT ... FROM chat_message FORCE INDEX (idx_chat_message_conversation_time)`；MySQL 8 EXPLAIN（真实容器）为 `type=range, key=idx_chat_message_conversation_time, Extra=Using index condition; Using where; Backward index scan`。
+- 游标：`MessagePageCursorCodec` 使用 `astra.jwt.secret` 经固定域分离做 HMAC-SHA256；绑定 v1、actor、会话、时间窗、上界、锚点。篡改/跨用户/跨会话/跨窗口/非法 → 400；停用 401、管理员 403、非成员/中途撤权 404；重放同游标幂等。历史消息不可编辑/删除前提下不设过期时间。
+- 游标编解码器由 `MessageQueryImpl` 在首次使用 `visiblePage` 时从 `Environment` 读取 `astra.jwt.secret` 惰性创建（不新增必须装配的 Spring Bean）；使用该端口的上下文需提供该属性（生产/核心测试已配置）。
+- 审计/权限：每次分页 `requireBusinessUser` + `requireReadable`；不使用连续 ID 推算数量；快照后新增（更高 id）被上界排除；与首读并发、锁释放前完成的迟提交消息由会话锁串行化后纳入；并发发送期间既分页快照保持一致。
+
+## Iter 3 消息候选与 canSend（#53）
+
+- `GET /api/messages/candidates` 复用 `ChatQueryService`：先取当前用户成员会话集合（或校验指定会话可读），再做计数/分页/摘要；`q` 对 `code`/`content` 模糊匹配，未提供时按时间倒序；返回 `MessageCandidate(type=MESSAGE,id,code,label,conversationId,conversationName,senderName,sentAt)`。
+- `canSend` 由 `ConversationQuery.requireWritable` 实时计算结果写入 `ConversationSummary`/`ConversationDetail`；当前实现只有成员且活跃业务账号可读，因此列表/详情正常返回 true；测试用只读替身验证 false 分支。
+- 会话搜索保留原 `q` 的名称/编号/最近消息摘要匹配，新增页码/页长/关键词长度校验。
+
+## 系统管理事务与保护
+
+- 状态/角色变更与对应审计（`ACCOUNT_ENABLED`/`ACCOUNT_DISABLED`/`ACCOUNT_ROLE_CHANGED`）在同一个 `@Transactional` 内；审计写入失败时账号变更回滚。
+- 加锁顺序：可能减少启用管理员数量的操作（停用账号、角色改为非 ADMIN）先按 id 升序锁定启用管理员集合，再锁目标账号；启用/提升等不减少管理员的操作只锁目标账号。并发自降级或“角色降级 + 停用”并发时一笔成功、一笔 409，不出现死锁 500。
+- 保护规则：内置管理员不可停用；当前登录账号不可停用；不能移除最后一个启用中的 `ADMIN`。
+- 用户/角色变更不主动吊销 JWT；生产 `JwtAuthenticationFilter` 每次请求通过 `CurrentUserProvider.requireActive` 重新读库，因此旧令牌下一次请求即按当前状态/角色处理（停用 401、角色不再满足路由 403）。
+- 审计 `detail` 仅输出 `changedFields`、`status`、`reasonCode`、`toolName`、`latencyMs`、`affectedCount`；正文、令牌、密钥等其他字段不返回。审计查询为特殊只读接口，不写审计。
 
 ## 运行与验证
 
@@ -42,19 +81,30 @@ mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify    # 含真实 MySQ
 - `CoreApiM0Test` + `support/CoreApiTestDouble`：M0 内存替身（保留；与 #7 契约对齐，停用返回专用错误码）。
 - `support/CoreMysqlTestBase`：MySQL8 + Redis7 容器、Flyway 正式迁移建表、样例口径夹具（U008/会话 4/消息 803/U020 非成员/U019 停用/SA01 管理员）。
 - `CoreServicesMysqlTest`：六个接口的服务级验证（停用信号、审计落库、成员裁剪、管理员隔离、同键重放/409/窗口去重、非法引用与 @）。
-- `AuthChatHttpMysqlTest`：MockMvc + 测试 JWT 过滤器（`support/CoreTestSecurityConfiguration`，镜像 app 安全链与 #14 提案）：登录成功/凭据错误/停用/过期 token、错误信封 requestId、管理员 403（含 SSE 不建流）、非成员 404、HTTP 重放与 409、SSE 建流与提交后 `message.created` 推送。
+- `AuthChatHttpMysqlTest`：MockMvc + 测试 JWT 过滤器（`support/CoreTestSecurityConfiguration`，镜像 app 安全链）：登录成功/凭据错误/停用/过期 token、错误信封 requestId、管理员 403（含 SSE 不建流）、非成员 404、HTTP 重放与 409、SSE 建流与提交后 `message.created` 推送。
+- `AdminHttpMysqlTest`：管理员列表/统计/筛选/分页；401/403；启停与角色修改；旧令牌即时生效；内置管理员/当前账号/最后管理员保护；无效请求；审计筛选分页、只读与敏感 detail 过滤。
+- `AdminAuditFailureMysqlTest`：注入失败的 `AuditService`，验证状态和角色变更在审计写入异常时回滚且不留下审计行。
+- `AdminConcurrencyMysqlTest`：真实 MySQL 下在 `lockActiveAdmins` 入口设置同步屏障，覆盖两位管理员同时自降级、角色降级与停用并发；验证一笔 200、一笔 409 CONFLICT、无 500，保留 1 位启用管理员、仅新增 1 条成功审计，并核对旧令牌权限变化。
+- `MessagePageCursorCodecTest`：3 项纯单测（游标往返、签名/载荷篡改、非法或不安全载荷拒绝）。
+- `MessagePageMysqlTest`：8 项真实 MySQL 测试——1,500 条稀疏 ID 完整分页、页长 1/99/100、空窗、游标重放/篡改/跨用户/跨会话/跨窗口/撤权、快照后新增排除、并发发送期间分页快照稳定、迟提交并发（会话锁等待）与 EXPLAIN 索引断言。
+- `MessagePageSeedC005MysqlTest`：导入真实 `database/02_seed_sample.sql`，核对 C005 1,500 条消息 15 页的 ID、顺序、完整正文、无重漏，非成员拒绝。
+- `MessageCandidatesHttpMysqlTest`：消息候选按编号/正文/会话搜索、权限过滤先于计数、分页与摘录、排序、输入与 401/403/404、会话名称/编号搜索、`canSend` 真/假、原文定位含引用/@、撤权后不返回上下文。
 
-## 真实应用启动验证（2026-12-29）
+## 真实应用 / 生产安全链验证（2026-12-30）
 
-Docker MySQL8（含 `02_seed_sample.sql`，21 账号/10000 消息）+ Redis7 下运行 `astra-app`：
+Docker MySQL8（`02_seed_sample.sql`，21 账号/10000 消息）+ Redis7 下，以 `prod` profile 运行最新 `astra-app`（#25 的生产 `JwtAuthenticationFilter` + `SecurityConfig` + `CurrentUserProvider`），在独立端口 18080 验证：
 
-- `/actuator/health` → `{"status":"UP"}`（Flyway V1/V2 自动迁移）。
-- `POST /api/auth/login`（U008/Astra@2026）→ 200：JWT、过期时间、完整资料（含共同群聊 C001/C003/C004 与成员数、主管王磊）。
-- 错误密码 → 401 `UNAUTHORIZED`「账号或密码错误」；U019（停用，凭据正确）→ 401 `AUTH_ACCOUNT_DISABLED`「账号已停用…」；信封含 `requestId`。
+- 管理员和普通账号登录、错误密码 401、停用账号 401 `AUTH_ACCOUNT_DISABLED`。
+- 无 token 访问管理员接口 401 `UNAUTHORIZED`（含 `requestId`），普通业务账号 403 `FORBIDDEN`，管理员 200。
+- `GET /api/admin/users`：21 账号统计（active 20 / disabled 1，角色 7/8/5/1）、SA01 内置标记、管理员筛选、部门搜索（4 人）。
+- 启用 U019 后其可登录；再次停用后旧令牌访问 `/api/auth/me` → 401 `AUTH_ACCOUNT_DISABLED`。
+- 最后一个管理员降级 → 409；提升 U020 后内置管理员停用、当前账号自我停用 → 409；U008 角色改为 ADMIN 后旧令牌业务接口 403、恢复 OPS 后恢复；全部拒绝操作无副作用。
+- 审计：`ACCOUNT_DISABLED` + U019 + actorId 筛选命中 1 条，操作人/目标/结果正确；响应不含消息正文、不含 Bearer token；分页、空结果、时间范围筛选通过。
 
 ## 已知边界与待协调
 
-- **#14（JWT 过滤器接线）**：app 的 `SecurityConfig` 尚未注册 JWT 过滤器；登录/健康检查可用，其余 `/api/**` 需 #14 在 astra-app 接入 `JwtTokenService` + `CurrentUserProvider`（测试内已有等价实现可参考 `CoreTestSecurityConfiguration`）。
-- **#7/#8 契约**：`AUTH_ACCOUNT_DISABLED` 错误码与 403 声明来自 PR #20（`chore/acceptance-auth-chat-contract`），已并入本分支，待其先合入 main。
-- 登录限流（Redis）、审计管理查询、管理员账号管理属后续迭代；SSE 多实例扩展（Redis Pub/Sub）为 P1 预留。
+- 登录限流（Redis）、审计数据的保留/导出策略属后续迭代；SSE 多实例扩展（Redis Pub/Sub）为 P1 预留。
+- 管理员接口沿用既有 OpenAPI 契约，未新增/修改公共契约文件；本次前端管理页真实联调由前端 PR #10 复验。
+- Iter 3 C1/C2 未新增迁移/索引：沿用 `idx_chat_message_conversation_time`（快照查询 FORCE INDEX）与 `uk_chat_conversation_code`；候选模糊搜索在大量数据下无专用全文索引，需后续迁移由验收负责人协调。
+- 当前可读会话即成员会话，`canSend` 在正常列表/详情中为 true；false 分支由只读写入策略测试替身验证，生产写权限仍由 `ConversationQuery.requireWritable`/发送校验实时决定。
 - M0 内存替身仅用于测试，不得注册到生产上下文。

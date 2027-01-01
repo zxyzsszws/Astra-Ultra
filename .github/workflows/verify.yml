@@ -28,7 +28,7 @@ jobs:
           import xml.etree.ElementTree as et
           report = et.parse("astra-app/target/surefire-reports/TEST-com.astra.app.DatabaseSmokeTest.xml")
           suite = report.getroot()
-          if int(suite.attrib["tests"]) < 1 or any(int(suite.attrib[key]) for key in ("skipped", "errors", "failures")):
+          if int(suite.attrib["tests"]) < 3 or any(int(suite.attrib[key]) for key in ("skipped", "errors", "failures")):
               raise SystemExit("DatabaseSmokeTest missing, skipped or failed")
           PY
 
@@ -53,21 +53,73 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Package backend JAR for the Docker image
+        working-directory: backend
+        run: mvn -B -DskipTests package
       - run: npm ci && npx playwright install --with-deps chromium
         working-directory: frontend
-      - name: Build, wait for all health checks and test the public entry point
+      - name: Check default and opt-in frontend port bindings
         run: |
           python3 scripts/init-env.py
-          docker compose config --quiet
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          default_env = os.environ.copy()
+          lan_env = dict(default_env, ASTRA_HTTP_BIND="192.0.2.10", ASTRA_HTTP_PORT="18080")
+          all_interfaces_env = dict(default_env, ASTRA_HTTP_BIND="0.0.0.0")
+          for env, expected_host, expected_port in (
+              (default_env, "127.0.0.1", "8080"),
+              (lan_env, "192.0.2.10", "18080"),
+              (all_interfaces_env, "0.0.0.0", "8080"),
+          ):
+              config = json.loads(subprocess.check_output(
+                  ["docker", "compose", "config", "--format", "json"], env=env
+              ))
+              published = {
+                  name: service["ports"]
+                  for name, service in config["services"].items()
+                  if service.get("ports")
+              }
+              frontend_ports = published.get("frontend", [])
+              if set(published) != {"frontend"} or len(frontend_ports) != 1:
+                  raise SystemExit("Only the frontend may publish one port")
+              port = frontend_ports[0]
+              actual = (port.get("host_ip"), str(port.get("published")), port.get("target"), port.get("protocol"))
+              expected = (expected_host, expected_port, 80, "tcp")
+              if actual != expected:
+                  raise SystemExit(f"Unexpected frontend port mapping: {actual!r}, expected {expected!r}")
+              print(f"Verified frontend port mapping: {expected_host}:{expected_port} -> 80/tcp")
+          PY
+      - name: Build, wait for all health checks and test the public entry point
+        run: |
           docker compose -f compose.yaml -f compose.dev.yaml config --quiet
           docker compose up -d --build --wait --wait-timeout 240
           docker compose exec -T frontend nginx -t
           ASTRA_E2E_URL=http://127.0.0.1:8080 npm --prefix frontend run test:e2e
+      - name: Verify sample data import
+        run: |
+          docker compose exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -h127.0.0.1 -u astra -N -B astra -e "SELECT COUNT(*) FROM iam_user; SELECT COUNT(*) FROM chat_message; SELECT COUNT(*) FROM wb_event; SELECT COUNT(*) FROM wb_question_thread; SELECT COUNT(*) FROM wb_task;"' > seed-counts.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          actual = [int(line) for line in Path("seed-counts.txt").read_text().splitlines() if line.strip()]
+          expected = [21, 10000, 43, 33, 27]
+          if actual != expected:
+              raise SystemExit(f"seed counts mismatch: expected {expected}, got {actual}")
+          print("seed counts verified:", actual)
+          PY
+          rm -f seed-counts.txt
       - name: Keep screenshots of failed public-page checks
         if: failure()
         uses: actions/upload-artifact@v4

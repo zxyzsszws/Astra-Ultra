@@ -1,0 +1,278 @@
+{
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/api/admin/users",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/users",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/users",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/users",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-logs",
+      "status": 503
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-logs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/users",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/users",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-logs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-logs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-logs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-logs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-logs",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/model-config",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/skills",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/skills",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/skills",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/skills/3",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/skills",
+      "status": 409
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/skills/3",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/skills/3",
+      "status": 400
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/skills/3/enabled",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/skills/3/enabled",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/model-config",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/model-config/test",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/model-config",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/model-config",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/model-config",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/model-config",
+      "status": 400
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/model-config",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/model-config/test",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/model-config",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/model-config/test",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/model-config",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/model-config",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/model-config/test",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/model-config",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-logs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-logs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit-logs",
+      "status": 200
+    }
+  ],
+  "writeRequests": [
+    "PUT /api/admin/model-config",
+    "POST /api/admin/skills",
+    "PUT /api/admin/skills/3",
+    "POST /api/admin/skills",
+    "PUT /api/admin/skills/3",
+    "PUT /api/admin/skills/3",
+    "PATCH /api/admin/skills/3/enabled",
+    "PATCH /api/admin/skills/3/enabled",
+    "POST /api/admin/model-config/test",
+    "PUT /api/admin/model-config",
+    "PUT /api/admin/model-config",
+    "PUT /api/admin/model-config",
+    "PUT /api/admin/model-config",
+    "POST /api/admin/model-config/test",
+    "POST /api/admin/model-config/test",
+    "POST /api/admin/model-config/test"
+  ],
+  "modelRequestFlags": [
+    {
+      "kind": "PUT",
+      "hasApiKey": true,
+      "model": "astra-live-stub",
+      "temperature": 0.3
+    },
+    {
+      "kind": "TEST",
+      "hasApiKey": true,
+      "model": "astra-live-stub",
+      "baseUrl": "http://127.0.0.1:18481/v1"
+    },
+    {
+      "kind": "PUT",
+      "hasApiKey": true,
+      "model": "astra-live-stub",
+      "temperature": 0.25
+    },
+    {
+      "kind": "PUT",
+      "hasApiKey": false,
+      "model": "astra-live-stub",
+      "temperature": 0.4
+    },
+    {
+      "kind": "PUT",
+      "hasApiKey": false,
+      "model": "astra-live-stub",
+      "temperature": 5
+    },
+    {
+      "kind": "PUT",
+      "hasApiKey": true,
+      "model": "astra-live-stub",
+      "temperature": 0.4
+    },
+    {
+      "kind": "TEST",
+      "hasApiKey": false,
+      "model": "astra-live-stub",
+      "baseUrl": "http://127.0.0.1:18481/v1"
+    },
+    {
+      "kind": "TEST",
+      "hasApiKey": false,
+      "model": "astra-live-stub-temp",
+      "baseUrl": "http://127.0.0.1:18481/v1"
+    },
+    {
+      "kind": "TEST",
+      "hasApiKey": false,
+      "model": "astra-live-stub",
+      "baseUrl": "http://127.0.0.1:18482/v1"
+    }
+  ]
+}

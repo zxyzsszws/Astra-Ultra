@@ -2,7 +2,7 @@
 
 > 给接手的 agent：**先读本文件**，再按任务查阅 `docs/`；本文件只保留长期有效的入口、角色边界、规则与红线。
 > 项目进度、门禁状态、验收记录**不放在本文件**，统一见 `docs/acceptance-gates.md`（及 PR/验收记录）。
-> 当前阶段：规划与设计（步骤 1～7）已完成；实现从 **M0 / 门禁 G1** 开始。
+> 接续任务时，先看 [验收门禁 §9](docs/acceptance-gates.md#9-基线核验记录) 的简要交接，再按任务查现行文档。`docs/archive/` 仅在追溯历史、复核证据或排查回归时读取，不默认加载旧评审、任务草稿和测试记录。
 
 ## 0. 开工前必须确认（硬性）
 
@@ -28,9 +28,8 @@
 
 Astra 是一个「事件协同办公」全栈基础版项目：自建聊天 + 工作台事件协作 + 单一通用 Agent 助手 + 系统管理。
 
-- 规划与设计文档在 `docs/`；后端在 `backend/`（Maven 多模块骨架已建）；前端在 `frontend/`（Vue 3 + TS + Vite 骨架已建）；数据库脚本在 `database/`。
-- `prototype/` 是**已冻结的旧原型**（vanilla JS，可 `file://` 离线打开），只作视觉/文案/交互参考，**不参与构建、不再迭代**。
-- 正式工程代码尚未实现业务功能；开工按 `docs/acceptance-gates.md` 的 M0 → M1 → M2 → M3 → M4 推进。
+- 现行文档在 `docs/`；后端在 `backend/`（Maven 多模块）；前端在 `frontend/`（Vue 3 + TS + Vite）；数据库脚本在 `database/`。
+- [双栏界面静态稿](prototype/双栏界面静态稿.html) 是界面改版唯一的视觉参考。先看 [图号与范围](docs/prototype-inventory.md)，不参考已移除的旧原型。
 
 ## 2. 仓库结构
 
@@ -51,9 +50,10 @@ D:\edge\design\
 │  ├─ technical-design.md          # 技术方案（架构/安全/SSE/部署/测试）
 │  ├─ development-constraints.md   # 开发约束（模块/编码/Git/安全/测试/文档）
 │  ├─ acceptance-gates.md          # 验收门禁 G0～G5、UC 验收、PR 自检、发布检查
+│  ├─ archive/p0/README.md         # P0 已合入工作与历史证据索引（按需查阅）
 │  ├─ parallel-development.md      # 四线并行接入、公共文件归属、Java 接口与联调顺序
 │  ├─ github-mcp-workflow.md       # GitHub MCP 配置、PR/Issue、变更请求与验收合并流程
-│  └─ prototype-inventory.md       # 原型功能分类清单（需求/设计/剔除/不纳入/P1）
+│  └─ prototype-inventory.md       # 双栏静态稿图号、适用范围与限制
 ├─ database\
 │  ├─ 01_schema.sql                # MySQL 8 DDL（24 张表）
 │  ├─ 02_seed_sample.sql           # 样例数据（仅开发/测试）
@@ -65,11 +65,8 @@ D:\edge\design\
 ├─ frontend\                       # Vue 3 + TypeScript + Vite 骨架
 │  ├─ src\ (api/sse/stores/router/components/features/styles/utils/views)
 │  └─ README.md
-└─ prototype\                      # 冻结原型（只读参考，不参与构建）
-   ├─ fusion.html / 融合版.html
-   ├─ fusion-*.js / fusion-*.css / assistant.*
-   ├─ chat-data.js
-   └─ A\events.js
+└─ prototype\
+   └─ 双栏界面静态稿.html           # 单文件离线视觉参考，不参与构建
 ```
 
 ## 3. 阅读顺序与权威性
@@ -83,29 +80,23 @@ D:\edge\design\
 5. `docs/database-design.md` + `database/`：表结构、迁移与样例数据。
 6. `docs/parallel-development.md`、`docs/development-constraints.md` 与 `docs/acceptance-gates.md`：开发前必读的约束、PR 清单、门禁与验收。
 7. `docs/github-mcp-workflow.md`：GitHub MCP 配置/API Key 规则、角色分工、PR 流程、`[CR]` 变更请求、验收负责人合并与管理 main 的规则。
-8. `docs/prototype-inventory.md`：需要对照旧原型功能时查阅其分类。
+8. `docs/prototype-inventory.md`：涉及双栏视觉时，按图号查对应画面与适用阶段。
 
 规则：
 
 - **文档冲突先停下更新文档**，不要在代码里私自选择；修改需求/模型/UI/契约/数据库/技术方案时同步更新对应文档。
-- 文档中提到的 `fusion.css`、`fusion-work.js`、`fusion.html` 等原型文件均在 `prototype/` 下。
 - 文档未覆盖的新决策，先补充/修订文档并记录原因，再实现。
 
-## 4. `prototype/` 冻结规则（重要）
+## 4. 双栏静态稿的使用边界
 
-`prototype/` 是**只读冻结参考**，用于视觉/文案/交互对照，不是正式工程代码：
+1. `prototype/双栏界面静态稿.html` 仅供离线查看。日常开发只读；更换底稿须由用户明确授权，单独记录范围并同步更新索引。不得从历史版本恢复或参考旧原型。
+2. 双栏布局和视觉层级看静态稿。图 01～06 的阶段及图 07～08 的 P1 范围见索引。业务行为、权限和数据以现行需求、领域模型与契约为准。稿中未画出的功能不能据此删除。
+3. 正式前端使用 Vue 组件和设计 token。不得直接复制、导入或打包静态稿，不将示例数据或固定尺寸写入业务代码。开发测试样例使用 `database/02_seed_sample.sql`。
 
-1. **禁止**修改、重命名、移动、删除、新增 `prototype/` 下任何文件（含 HTML/CSS/JS、`chat-data.js`、`A/events.js`）。
-2. **禁止**正式工程依赖、引用或打包 `prototype/` 里的文件；它不参与构建、测试、部署。
-3. **禁止**直接复制原型 JS 的业务逻辑/规则引擎/本地存储实现到正式代码；需要实现时按 `docs/requirements.md` 与 `docs/domain-model.md` 在后端领域模型内重新实现。
-4. 原型仅通过 `file://` 离线查看：`prototype/fusion.html`（规范入口）或 `prototype/融合版.html`（等价别名）。
-5. `prototype/chat-data.js` 与 `prototype/A/events.js` 仅作为测试样例数据来源（已转成 `database/02_seed_sample.sql`），不要回写或格式化原型。
-6. 不要“回改原型”体现新需求；新需求只落在正式工程和 `docs/` 中。
-
-**明确已剔除、不要从原型带回的功能**（完整见 `docs/prototype-inventory.md`）：
+**明确已剔除的功能**（范围见 `docs/requirements.md` §1.3～1.4）：
 
 - 独立 AI 页面、按场景独立 AI 助手、旧本地规则问答/摘要/工单抽取引擎；
-- 工作台：截止时点回放/自定义时段、我的工单及工单草稿、并发事项演示、内嵌/侧栏助手、本地新增问题提示；
+- 工作台：截止时点回放/自定义时段、我的工单及工单草稿、并发事项演示、工作台独立助手、本地新增问题提示；
 - 回复：会商群/自动建群/会商回原群、正式答复开关、主管查看下属私聊、跨部门查阅申请与时间窗授权；
 - 消息：自动登记问题、模拟发送异常/模拟事件、已读/送达模拟、附件、撤回；
 - 系统管理：数据导入向导、超时与提醒、运行监控页、失败注入、旧检索参数、全局系统 Prompt 配置页；
@@ -121,21 +112,21 @@ D:\edge\design\
 | 模块依赖 | `app → agent/workbench/core`、`agent → workbench/core`、`workbench → core`、`core → common`；禁止反向/循环；模块间只走公开接口/DTO，禁止跨模块 Mapper/Entity/表访问（ArchUnit 固化） |
 | 前端 | Vue 3 + TypeScript + Vite + Pinia + Vue Router；Element Plus 按需；设计 token 以 `docs/design-tokens.json` 为准；只通过 REST/SSE 交互，不承载权限/业务规则 |
 | 数据归属 | 表前缀：`iam_*/chat_*/audit_*`（core）、`wb_*`（workbench）、`agent_*`（agent）；`audit_log` 只追加；样例数据仅开发/测试 |
-| AI 形态 | **单一通用 Agent + 全局弹窗**；场景能力是 Tool（不是独立 AI 服务/页面）；Harness 负责规划循环/Tool 调度/审批/超时/执行过程；OpenAI 兼容协议（`base_url/model/api_key` 服务端加密脱敏）；回答 SSE 流式，统一 REST+SSE（不用 WebSocket） |
-| P0 Tool | `analyze_event`、`summarize_conversation`、`draft_reply`（只读自动执行）；`create_question`、`create_task`（写入，用户本人弹窗确认后才执行）；模型不得直连数据库/越权 |
-| Agent 入口 | 全局按钮打开弹窗；工作台详情 Agent 按钮自动填 `@this`；消息页仅保留「AI 总结」入口；无独立 AI 页面；单条消息解读/近 N 天总结仅作同一摘要 Tool 可选参数 |
+| AI 形态 | **单一通用 Agent**；场景能力是 Tool（不是独立 AI 服务/页面）；Harness 负责规划循环/Tool 调度/审批/超时/执行过程；OpenAI 兼容协议（`base_url/model/api_key` 服务端加密脱敏）；回答 SSE 流式，统一 REST+SSE（不用 WebSocket） |
+| P0 Tool | `query_workbench`、`analyze_event`、`summarize_conversation`、`draft_reply`（只读）；`create_question`、`create_task`（写入，提案可编辑，仅本人确认后执行最终参数）；指定 Skill 仅限其白名单，模型不得直连数据库/越权 |
+| Agent 入口 | 业务首页左栏常驻同一个 Agent，右栏默认消息；无独立 AI 页、右侧 AI 按钮或自动带入。使用快捷提问和显式 `@` 事件/问题/会话/消息。每用户最多一个活跃 Run；单条与长会话共用摘要 Tool |
 | 权限 | 四角色（一线/运维/业务管理/系统管理员）；业务数据按会话成员关系服务端校验；管理员不读消息正文、不代发、不进入业务会话/工作台；无多租户/身份切换/模拟授权 |
 | 关键简化规则 | 回复问题即置为「已回复·待确认」（无正式答复开关）；后端消息发送幂等（BR-13）；不自动建会商群；模型配置无旧检索参数/全局 Prompt 页；Skill 提示词由各 Skill 模板维护；P0 问题状态只强制创建/指派/答复流转 |
-| 范围 | P0：登录/JWT、消息聊天、通讯录、工作台、Agent 弹窗与 Tool、系统管理（用户与权限/Skill/模型配置/审计日志）；P1：工作回顾、数据看板、Agent 个人记忆偏好与个人 Skill |
+| 范围 | P0：登录/JWT、消息聊天、通讯录、工作台、常驻 Agent 与 Tool、系统管理（用户与权限/Skill/模型配置/审计日志）；P1：工作回顾、数据看板、Agent 个人记忆偏好与个人 Skill |
 
 ## 6. 开发与协作规则（摘要，完整见约束文档）
 
 必须遵守 `docs/development-constraints.md` 与 `docs/acceptance-gates.md`，重点：
 
 - **工作流**：确认角色/模块与范围 → 读相关文档/契约 → 更新文档/契约（如需要）→ 实现 → 跑测试/契约/门禁 → 更新文档并报告。接口先改 `docs/openapi.yaml` 再实现；数据库只走 Flyway 迁移并同步 `docs/database-design.md`。
-- **Git/评审/GitHub MCP**：`main` 受保护，走分支 + PR；PR 关联 `FR/BR/UC`、写验证结果；普通和公共 PR 均无需人工批准，验收负责人核对 CI 与合并门禁；禁止提交密钥/构建产物/临时文件；禁止修改 `prototype/`。GitHub MCP/模块分支 `dev/<module>`/PR/Issue/`[CR]` 变更请求/`[ITER n]` 迭代任务/验收合并职责按 `docs/github-mcp-workflow.md` 执行：功能模块只在自己的 `dev/<module>` 开发，不主动做越界变更，先提 `[CR]` Issue；验收/合并负责人负责 main、评审合并、创建迭代任务与评估变更请求。
+- **Git/评审/GitHub MCP**：`main` 受保护，走分支 + PR；PR 关联 `FR/BR/UC`、写验证结果；普通和公共 PR 均无需人工批准，验收负责人核对 CI 与合并门禁；禁止提交密钥/构建产物/临时文件；静态稿按 §4 管理。GitHub MCP/模块分支 `dev/<module>`/PR/Issue/`[CR]` 变更请求/`[ITER n]` 迭代任务/验收合并职责按 `docs/github-mcp-workflow.md` 执行：功能模块只在自己的 `dev/<module>` 开发，不主动做越界变更，先提 `[CR]` Issue；验收/合并负责人负责 main、评审合并、创建迭代任务与评估变更请求。
 - **后端**：Controller 只做路由/校验/权限注解/DTO；业务规则与事务在 Service；严禁跨模块 Mapper/Entity；所有权限从服务端 `CurrentUser` 取；写操作记审计（不含正文/密钥/Prompt/私有推理）。
-- **Agent/Tool**：只能注册 5 个 P0 Tool；Tool 调用 core/workbench 公开服务并带当前用户上下文；写入 Tool 必须审批挂起/本人确认/二次校验/记审计；SSE 事件类型与 payload 遵守 `api-design.md`；不把模型私有推理写入 trace/日志；新增 Tool 先改文档并评审。
+- **Agent/Tool**：只能注册上述 6 个 P0 Tool；Tool 调用 core/workbench 公开服务并带当前用户上下文；写入 Tool 必须审批挂起/本人确认/二次校验/记审计；SSE 事件类型与 payload 遵守 `api-design.md`；不把模型私有推理写入 trace/日志；新增 Tool 先改文档并评审。
 - **前端**：REST 统一走 `src/api`，SSE 统一走 `src/sse`；权限只做展示；Markdown 经 DOMPurify；使用设计 token 与 `ui-design.md` 的状态/文案；禁止复制原型 HTML/CSS/JS；未批准依赖不得引入。
 - **测试**：改逻辑先补测试；后端 `mvn verify`（单测 + ArchUnit + Testcontainers 集成）、前端 `lint/typecheck/test:unit/build`、契约校验、Flyway 迁移验证、Playwright E2E；Agent 用 Stub LLM，CI 不依赖真实模型；真实模型仅手动联调。
 - **门禁与缺陷**：按 `docs/acceptance-gates.md` 的 G0～G5 与 S0～S3 执行；S0/S1 阻断合并/发布；安全/权限/审计/密钥/数据隔离/迁移安全不允许豁免。

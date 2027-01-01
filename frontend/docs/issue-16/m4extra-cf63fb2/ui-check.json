@@ -1,0 +1,70 @@
+[
+  {
+    "width": 1440,
+    "page": "users",
+    "docWidth": 1440,
+    "viewport": 1440,
+    "bodyOverflow": false
+  },
+  {
+    "width": 1440,
+    "page": "skills",
+    "docWidth": 1440,
+    "viewport": 1440,
+    "bodyOverflow": false
+  },
+  {
+    "width": 1440,
+    "page": "model",
+    "docWidth": 1440,
+    "viewport": 1440,
+    "bodyOverflow": false
+  },
+  {
+    "width": 1440,
+    "page": "audit",
+    "docWidth": 1440,
+    "viewport": 1440,
+    "bodyOverflow": false
+  },
+  {
+    "width": 1440,
+    "skillsEditorFocus": true,
+    "skillsEscapeRestore": true,
+    "modelConfirmFocus": true
+  },
+  {
+    "width": 1024,
+    "page": "users",
+    "docWidth": 1024,
+    "viewport": 1024,
+    "bodyOverflow": false
+  },
+  {
+    "width": 1024,
+    "page": "skills",
+    "docWidth": 1024,
+    "viewport": 1024,
+    "bodyOverflow": false
+  },
+  {
+    "width": 1024,
+    "page": "model",
+    "docWidth": 1024,
+    "viewport": 1024,
+    "bodyOverflow": false
+  },
+  {
+    "width": 1024,
+    "page": "audit",
+    "docWidth": 1024,
+    "viewport": 1024,
+    "bodyOverflow": false
+  },
+  {
+    "width": 1024,
+    "skillsEditorFocus": true,
+    "skillsEscapeRestore": true,
+    "modelConfirmFocus": true
+  }
+]

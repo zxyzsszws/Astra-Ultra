@@ -1,14 +1,14 @@
-# Astra 开发约束文档 v1.0（步骤 7）
+# Astra 开发约束文档 · Iter 3
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | v1.0（开发前定稿基线；后续变更走修订评审） |
-| 日期 | 2026-12-27 |
+| 版本 | Iter 3（已确认的目标，交付进度见验收门禁） |
+| 日期 | 2027-01-01 |
 | 状态 | 生效（开发前约束） |
 | 依据 | `docs/requirements.md`、`docs/domain-model.md`、`docs/ui-design.md`、`docs/database-design.md`、`docs/technical-design.md`、`docs/openapi.yaml`、`docs/api-design.md` |
 | 配套 | `docs/acceptance-gates.md`（验收门禁与检查表） |
 
-> 本文件把前 6 步的决策固化为开发约束。**技术方案 §11 的 TD-01～TD-10 默认决策视为已批准基线**；与 `AGENTS.md`、需求文档冲突时，先停下更新文档并评审，不允许在代码里私自选择。原型 `prototype/` 永远只读。
+> 本文件把前 6 步的决策固化为开发约束。**技术方案 §11 的 TD-01～TD-10 默认决策视为已批准基线**；与 `AGENTS.md`、需求文档冲突时，先停下更新文档并评审，不允许在代码里私自选择。双栏静态稿的使用边界见 [图号索引](prototype-inventory.md)。
 
 ---
 
@@ -20,9 +20,9 @@
 | 数据库/缓存 | MySQL 8.0.16+（库 `astra`，表前缀归属模块）；Redis 7（幂等加速、限流、后续多实例 Pub/Sub）；Flyway 管理迁移 |
 | 前端 | Vue 3 + TypeScript + Vite + Pinia + Vue Router；Element Plus 按需；Axios；`@microsoft/fetch-event-source`；`markdown-it` + `DOMPurify` |
 | 实时/流式 | 统一 **REST 写入 + SSE 推送**（聊天通知 `/api/chat/stream`、Agent `/api/agent/runs/{runId}/stream`）；不引入 WebSocket |
-| Agent | 单一通用 Agent + 全局弹窗；自研轻量 Harness；P0 仅 5 个 Tool（3 只读 + 2 写入需本人审批）；OpenAI 兼容协议，`base_url/model/api_key` 服务端保存脱敏 |
+| Agent | 单一通用 Agent + 常驻左栏；自研轻量 Harness；P0 仅 6 个 Tool（4 只读 + 2 写入需本人审批）；OpenAI 兼容协议，`base_url/model/api_key` 服务端保存脱敏 |
 | 模块边界 | `app → agent/workbench/core`、`agent → workbench/core`、`workbench → core`、`core → common`；禁止反向/循环/跨模块 Mapper |
-| 范围 | 按 `requirements.md` §1.3：P0 包含登录/JWT、消息、通讯录、工作台、Agent 弹窗与 Tool、系统管理 4 项；P1 后置 |
+| 范围 | 按 `requirements.md` §1.3：P0 包含登录/JWT、消息、通讯录、工作台、左栏 Agent与 Tool、系统管理 4 项；P1 后置 |
 | 协议/模型 | 以 `docs/openapi.yaml` 为接口唯一契约；字段/路径/SSE 事件名不得私自偏离 |
 
 ---
@@ -90,9 +90,9 @@
 2. **分支命名与归属**：四个长期模块开发分支 `dev/frontend`、`dev/core`、`dev/workbench`、`dev/agent`（已创建）；功能模块 agent 只能在自己的 `dev/<module>` 分支开发/提交，PR 固定 `dev/<module> → main`，禁止直接改 `main` 或其他模块分支。经验收负责人同意的短期子分支用 `feat/<module>-<简述>` / `fix/<module>-<简述>`，必须从对应 `dev/<module>` 切出、只能合回对应 `dev/<module>`，不得直接向 `main` 提 PR。验收负责人非合并改动使用 `chore/acceptance-<简述>` 分支并走 PR；用户指令的文档/临时任务按用户指定分支。
 3. **提交信息**：采用 Conventional Commits，例如 `feat(core): message send idempotency`、`fix(workbench): reply marks question replied`、`docs(api): ...`、`test(agent): approval timeout`；一次提交聚焦一个主题，避免把格式化与业务改动混在一起。
 4. **PR 描述必须包含**：变更目的、关联 `FR-*/BR-*/UC-*`/Issue、涉及模块、变更文件/迁移/契约、验证命令与结果（含失败说明）、风险/回滚、截图（前端改动）。
-5. **原型只读**：PR 不得包含 `prototype/**` 变更；不得从 `prototype/` 复制 JS/CSS/HTML 到正式代码。
+5. **视觉参考只读**：功能 PR 不得包含 `prototype/**` 变更。仅在用户明确授权替换底稿时，由验收负责人单独提交底稿和配套文档，在 PR 中说明授权、来源及校验结果。不得将 HTML/CSS/JS 复制到正式代码。
 6. **禁止提交**：`node_modules/`、`frontend/dist/`、`backend/**/target/`、`.env`、真实密钥/密码/API Key、日志、IDE 配置、本地数据库文件、临时截图/工具输出（`.gitignore` 已覆盖，发现误提交需立即移除并轮换密钥）。
-7. **合并方式**：默认 squash merge 保持线性历史；合并前分支必须包含最新 `main`、三项 CI 全绿且无未解决讨论；禁止跳过门禁强制合并（例外流程见 `acceptance-gates.md`）。合并到 `main` 只能由验收/合并负责人执行（用户明确要求除外），模块 agent 不得自行合并。
+7. **合并方式**：所有 PR 合入 `main` 使用 **Create a merge commit**（GitHub Merge pull request），保留 PR 头提交和分支汇合历史；不使用 Squash and merge / Rebase and merge。合并前分支必须包含最新 `main`、三项 CI 全绿且无未解决讨论；禁止跳过门禁强制合并（例外流程见 `acceptance-gates.md`）。合并到 `main` 只能由验收/合并负责人执行（用户明确要求除外），模块 agent 不得自行合并。
 8. **并发冲突**：跨模块接口/公共 DTO 变更先合并契约（`docs/openapi.yaml` + 公共接口 PR）再由各模块跟进；文件冲突由对应 owner 协商解决，不直接覆盖他人改动。
 9. **GitHub/MCP 协作**：MCP 配置/API Key、模块分支 `dev/<module>`、PR、`[CR]` 变更请求 Issue、第 N 轮 `[ITER n][module]` 迭代任务 Issue、验收/合并负责人评估与合并 main 的规则见 `docs/github-mcp-workflow.md`；功能模块不得直接改 `main` 或其他分支、不得自行合并 PR；越界/新需求先提 Issue，不得先写代码。当前无模块负责人独立 GitHub 账号映射，使用共享账号 `zxyzsszws` + 标签/用户转发，不使用 Copilot coding agent。
 
@@ -112,7 +112,7 @@
 - **核心模块专属**：
   - `astra-core`：`CurrentUserProvider`/`ConversationQuery`/`MessageQuery`/`MessageCommand`/`UserDirectoryQuery`/`AuditService` 等公开接口稳定、文档化；`chat_message` 写入后的 SSE 事件在事务提交后发布；消息 code 生成规则在实现文档说明（≤32 字符，唯一）。
   - `astra-workbench`：可见性裁剪只能在服务端读模型完成（按当前用户可读消息集合过滤证据/摘要/来源）；查询不得向无权用户泄露摘要；虚构/演示逻辑禁止进入领域服务。
-  - `astra-agent`：Tool Handler 只能调用 core/workbench 公开接口；写入 Tool 参数在审批确认时使用持久化 arguments 并二次校验；Run 线程池、取消、超时、重连回放必须按技术方案 §4/§5 实现；SSE 事件类型与 payload 严格遵循 `api-design.md` §3.2。
+  - `astra-agent`：Tool Handler 只能调用 core/workbench 公开接口；写入 Tool 参数在审批确认时使用完整最终参数，保存 `approved_arguments` 并二次校验；Run 线程池、取消、超时、重连回放必须按技术方案 §4/§5 实现；SSE 事件类型与 payload 严格遵循 `api-design.md` §3.2。
 - **禁止**：在正式代码中读取 `prototype/` 文件、复制原型 JS 规则引擎、使用 `localStorage` 作为业务数据持久化、按前端传入 `asOf`/模拟状态做判断、单机模拟身份/角色切换。
 
 ---
@@ -156,7 +156,7 @@
 - **设计系统**：颜色/字号/间距/圆角/阴影必须使用 `src/styles/tokens.css` 中的 CSS Variables（由 `docs/design-tokens.json` 落地），禁止硬编码设计色值/尺寸（除布局一次性值需经设计确认）；Element Plus 仅作为基础控件并按 token 覆盖主题；业务组件优先按 `docs/ui-design.md` §5 实现；新增/修改 token 先更新 `design-tokens.json` 与 `ui-design.md`。
 - **页面与状态**：P0 页面必须实现 `ui-design.md` §4 的空/加载/错误/只读/无权限状态与文案；禁止出现“模拟/本地规则/时点/工单/演示”等原型词；所有 P0 页面需在 1440 基准与 ≥1024 适配；P1 页面仅占位，不提前实现大范围看板/回顾。
 - **安全渲染**：禁止未清洗 `v-html`；Agent Markdown 经 `DOMPurify` 白名单清洗后渲染；用户输入/消息内容按文本插值；外部链接安全属性；不在前端打印/存储 API Key。
-- **Agent/SSE 交互**：`@this` 以结构化 `contextRefs` 随 run 请求发送，同时展示 chip；执行过程时间线按事件渲染；写入 Tool 确认卡只在 `approval_required` 展示，确认/取消走 REST；运行中禁用输入/审批等待状态按 `ui-design.md` §4 AG-05/AG-06 实现；断线重连带 `afterSeq`；不展示私有推理。
+- **Agent/SSE 交互**：显式选择的对象 以结构化 `contextRefs` 随 run 请求发送，同时展示 chip；执行过程时间线按事件渲染；写入 Tool 确认卡只在 `approval_required` 展示，确认/取消走 REST；运行中禁用输入/审批等待状态按 `ui-design.md` §4 AG-05/AG-06 实现；断线重连带 `afterSeq`；不展示私有推理。
 - **禁止**：复制 `prototype/` HTML/CSS/JS；引入未批准依赖（Element Plus/Pinia/Axios/markdown-it/DOMPurify/fetch-event-source/测试库以外需先评审）；在前端写业务规则/权限判断/状态机；自行修改契约字段名。
 - **前端工具链**：M0 需补齐 ESLint（`eslint-plugin-vue`、`@typescript-eslint`）与脚本 `lint`；当前 `package.json` 的 `typecheck`/`build`/`test:unit` 必须持续通过；Playwright E2E 在 M0/M4 配置（见验收门禁）。
 
@@ -164,12 +164,12 @@
 
 ## 9. Agent / Tool / Harness 约束
 
-1. **单 Agent 原则**：只实现一个运行时与全局弹窗；禁止为工作台/消息/看板等场景新增独立 AI 服务、独立 Prompt 端点或独立助手页面；场景差异仅通过 `contextRefs` + Skill `prompt_template` + `allowedTools` 实现。
-2. **Tool 集合**：P0 仅允许 `analyze_event`、`summarize_conversation`、`draft_reply`（只读）、`create_question`、`create_task`（写入需审批）；新增 Tool 必须先更新 `domain-model.md`、`requirements.md`、OpenAPI/测试与评审，禁止运行时动态注册未评审 Tool。
-3. **白名单与 schema**：模型返回的 tool 必须同时满足「在 Skill.allowedTools 内」+「已注册 Tool」+「参数符合 JSON Schema」；校验失败写入 ToolCall/错误 trace 并回传模型，不执行、不抛 500；`allowedTools` 子集校验在 Skill 保存时进行。
+1. **单 Agent 原则**：只实现一个运行时与常驻左栏；禁止为工作台/消息/看板等场景新增独立 AI 服务、独立 Prompt 端点或独立助手页面；场景差异仅通过 `contextRefs` + Skill `prompt_template` + `allowedTools` 实现。
+2. **Tool 集合**：P0 仅允许 `query_workbench`、 `analyze_event`、`summarize_conversation`、`draft_reply`（只读）、`create_question`、`create_task`（写入需审批）；新增 Tool 必须先更新 `domain-model.md`、`requirements.md`、OpenAPI/测试与评审，禁止运行时动态注册未评审 Tool。
+3. **白名单与 schema**：模型返回的 tool 必须同时满足「在有效白名单内（无 Skill 为六工具，指定时仅取启用 Skill.allowedTools）」+「已注册 Tool」+「参数符合只读或提案 JSON Schema」；校验失败写入 ToolCall/错误 trace 并回传模型，不执行、不抛 500；`allowedTools` 子集校验在 Skill 保存时进行。
 4. **权限与上下文**：Tool Handler 强制接收服务端 `CurrentUser` 并从数据库/服务校验可见性；禁止信任模型生成的 userId/role/actorId；`analyze_event`/`summarize_conversation` 等只返回当前用户可见数据；`draft_reply` 不发送；模型无数据库/网络/文件访问能力。
-5. **写入审批**：任何写入 Tool 必须走挂起 → `approval_required` SSE → 用户本人弹窗确认/取消 → 执行/拒绝；确认时使用持久化 `agent_tool_call.arguments` 并重新校验权限/业务规则/schema；审批 TTL（默认 10 分钟，可由配置调整）和取消必须不产生业务写入；执行结果/取消/失败全部审计并推送 `approval_decided`/`tool_result`/`error`。
-6. **Harness 可靠性**：同一会话同时仅一个活跃 Run；最大步数默认 8、累计执行预算默认 120s（审批等待独立计时）；由有界线程池执行；取消/超时/断线不能留下 RUNNING 僵尸 Run；SSE 先落库 `agent_trace_event` 再推送；重连带 `afterSeq` 可完整重放；不把私有推理/敏感 Prompt 写入 trace。
+5. **写入审批**：`approval_required` 挂起，提案可缺必填值，仅本人可补齐、修改并确认。事务校验并保存最终参数和决定，执行时重新校验并仅执行批准版本。审批 TTL 10 分钟，修改不续期。取消或过期不写入；决策和结果脱敏审计，SSE 推送 `approval_decided`/`tool_result`/`error`。
+6. **Harness 可靠性**：同一用户跨会话同时仅一个活跃 Run；最大步数默认 16、普通/长摘要累计预算 120/900s（审批等待独立计时）；由有界线程池执行；取消/超时/断线不能留下 RUNNING 僵尸 Run；SSE 先落库 `agent_trace_event` 再推送；重连带 `afterSeq` 可完整重放；不把私有推理/敏感 Prompt 写入 trace。
 7. **模型配置**：`agent_model_config` 单例；`api_key_encrypted` 使用 env 主密钥 AES-256-GCM 加密解密；接口只返回 `apiKeyMasked`/`hasApiKey`；连通性测试真实调用、不记录 Key；不做旧检索参数（topK/权重等）、不做全局系统 Prompt 配置页；基础 system prompt 为应用常量，场景提示词在 Skill 模板。
 8. **测试约束**：Agent 相关 PR 必须包含 Stub `LlmClient` 测试（正常文本/工具调用/审批确认/审批拒绝/超时/取消/非法工具/越权/重连回放）；CI 禁止依赖真实 LLM；真实模型仅手动联调（`.env` 配置，不入库）。
 
@@ -212,14 +212,14 @@
 2. **需求追踪**：每个 PR/提交说明必须写关联 `FR-*/BR-*/UC-*`；新增/调整行为先更新需求文档并评审；不允许“代码先做、文档后补”的无记录变体。
 3. **文档同步时机**：接口变更→OpenAPI+api-design；表结构→database-design + 迁移 + 样例说明；UI 规范/token→ui-design/design-tokens；模块/技术选型→domain/technical；每次同步在 PR 中列出。
 4. **假设与未决项**：未决事项记录在对应文档的待评审表（domain D-*、ui A-*、技术 TD-*、API-*、DB-*）；采用默认假设时在实现/PR 中注明，确认后先更新文档。
-5. **原型约束**：`prototype/` 只读；文档中涉及原型的描述以 `prototype-inventory.md` 分类为准；禁止新增原型依赖或回改原型。
+5. **视觉参考**：双栏改版仅参照[静态稿](../prototype/双栏界面静态稿.html)，按[索引](prototype-inventory.md)区分阶段。禁止回查旧原型作为实现依据，禁止引入静态稿依赖。
 6. **文档格式**：中文 UTF-8；表格/结构化列表；链接使用仓库相对路径；避免过时截图/命令；新增文件同步更新 `AGENTS.md` 目录树与进度。
 
 ---
 
 ## 13. 明确禁止清单（速查）
 
-- ❌ 修改/移动/删除 `prototype/**`，或在正式代码 import/读取/复制 `prototype/` 文件/规则/HTML/CSS/JS。
+- ❌ 未经用户明确授权变更 `prototype/**`，或在正式代码 import/读取/复制 `prototype/` 文件/规则/HTML/CSS/JS。
 - ❌ 在 `astra-core` 引入 workbench/agent 依赖，或任何反向/循环依赖；跨模块直接注入 Mapper/Entity。
 - ❌ 手改数据库结构而不写 Flyway/不更新数据库设计文档；把样例数据/占位密钥带入生产。
 - ❌ 新增未评审依赖（含 Lombok、其他 UI 库、Agent 框架、WebSocket 等）；引入独立 AI 页面/按场景独立 AI 服务。

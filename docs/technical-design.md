@@ -1,12 +1,12 @@
-# Astra 技术方案 v0.1（步骤 6）
+# Astra 技术方案 · Iter 3
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | v0.1（步骤 6 交付，待评审） |
-| 日期 | 2026-12-27 |
+| 版本 | Iter 3（已确认的目标，交付进度见验收门禁） |
+| 日期 | 2027-01-01 |
 | 输入 | `docs/requirements.md`、`docs/domain-model.md`、`docs/ui-design.md`、`docs/database-design.md` |
 | 范围 | 技术选型与总体架构、模块实现方案、安全、Agent Harness/SSE、实时通道、部署、测试策略、风险 |
-| 后续 | 步骤 5 先按本方案收敛 OpenAPI 契约；步骤 7 将开发约束与验收门禁固化 |
+| 契约 | [OpenAPI 0.3](openapi.yaml)；公共契约先行，运行配置与业务实现在实施阶段交付 |
 
 > 说明：本文件不写具体接口字段与页面实现代码；接口路径/字段/错误码枚举在步骤 5（OpenAPI）定稿，UI 细节参考 `docs/ui-design.md`。
 
@@ -82,7 +82,7 @@ D:\edge\design\
 ├─ AGENTS.md
 ├─ docs\ ...
 ├─ database\ ...                    # 步骤4 DDL/样例（Flyway 基线来源）
-├─ prototype\                       # 冻结只读，不参与构建
+├─ prototype\                       # 双栏界面静态稿.html，离线查看，不参与构建
 ├─ backend\                         # 后端 Maven 多模块（已创建）
 │  ├─ pom.xml
 │  ├─ astra-common\
@@ -102,7 +102,7 @@ D:\edge\design\
 | `astra-common` | `ApiResponse<T>`、`PageResult<T>`、错误码枚举/`BusinessException`、`CurrentUser`/`UserContext`、时钟与通用工具、MDC requestId；不依赖业务模块 |
 | `astra-core` | `com.astra.core.identity`、`.chat`、`.audit` 分包；Controller/Service/Mapper/Entity/Converter；`SecurityContext` 取当前用户；对外暴露 `api` 包接口 + DTO；所有写操作发审计 |
 | `astra-workbench` | `com.astra.workbench.event/question/task/todo/query/reply`；领域服务封装状态规则；`WorkbenchQueryService` 负责聚合读模型与可见性裁剪；**不直接注入 core 的 Mapper**，通过 core 的 `ConversationQuery / MessageCommand / MessageQuery / UserDirectoryQuery / AuditService` 公开接口调用 |
-| `astra-agent` | `com.astra.agent.runtime`（Run 循环、状态机、SSE 事件总线）、`.tool`（Tool 注册表 + 5 个 Handler）、`.skill`、`.model`、`.session`、`.approval`；Tool 只调用 core/workbench 公开接口 |
+| `astra-agent` | `com.astra.agent.runtime`（Run 循环、状态机、SSE 事件总线）、`.tool`（Tool 注册表 + 6 个 Handler）、`.skill`、`.model`、`.session`、`.approval`；Tool 只调用 core/workbench 公开接口 |
 | `astra-app` | 仅启动类、`@SpringBootApplication` 扫描、SecurityFilterChain、JWT Filter、CORS、GlobalExceptionHandler、OpenAPI 配置、配置属性类、Flyway 配置；不写业务规则 |
 
 **模块边界固化**：所有模块引入 ArchUnit 测试，断言依赖方向、禁止跨模块 Mapper/Entity 引用、Controller 不直接依赖其他模块 Mapper；违规即构建失败。
@@ -124,9 +124,17 @@ frontend/src/
 
 - 设计 token 以 CSS Variables 落地（来自 `docs/design-tokens.json`），Element Plus 主题变量映射到同一套 token。
 - 前端不判权拼数据：按钮显隐只是体验；所有可见范围/可写判定来自后端返回或 403 处理。
-- `@this` 在弹窗中以 chip 展示并随请求发送结构化 `contextRefs`；不在前端解析文本做权限。
+- 显式选择的对象以 chip 展示并随请求发送 `contextRefs`。右栏路由不改引用，文字中的编号不能用作授权。
 
 ---
+
+### Iter 3 前端状态（T1、T3～T8）
+
+业务外壳常驻 Agent 和唯一聊天 SSE，Router 负责深链接、前进后退，Pinia 管理标签和来源位置，KeepAlive 按对象键缓存打开页面。标签键使用固定页面名或 `event:id`、`question:id`，问题/任务定位参数不创建同一事件的副本。关闭时释放缓存与订阅，后台标签不重复建流。登录、刷新、定位、回到缓存页均以服务端有效权限为准，避免失权内容闪现。
+
+`sessionStorage` 按版本和用户隔离，仅存恢复所需的导航状态、对象 ID、用户未发送输入。消息草稿按会话，工作台按事件/问题/目标会话，Agent 按会话，审批按审批 ID 仅存本人编辑的差异，不复制服务器原稿或消息内容。审批已决/失效、发送成功、主动丢弃、确认撤权时清对应项；退出、身份变化时清前一用户的状态与缓存。恢复时先取当前对象及待审状态，再叠加有效编辑。存储不可用时保留内存草稿并提示刷新风险。
+
+前端模板含 `key/title/prompt/requiredObjects/order/enabled`，四种快捷提问见 FR-AGENT-01。共用选择器按对象类型请求 REST 候选；审批复用事件/来源选择，负责人只选有效业务账号。模板不执行代码或指定服务端授权。Iter 3 不引入新依赖。
 
 ## 3. 后端关键技术设计
 
@@ -177,7 +185,7 @@ frontend/src/
 | `AgentRuntime` | 单次 Run 循环：构造 messages → 调用 LLM（stream）→ 处理文本/tool_calls → 执行/挂起审批 → 循环结束 |
 | `LlmClient` | 封装 OpenAI 兼容 `/chat/completions` 流式调用（WebClient）；解析 `delta.content` / `delta.tool_calls` / `finish_reason`；超时/重试策略 |
 | `ToolRegistry` | 注册/查找 `ToolDefinition`（name、description、inputSchema、readOnly、handler）；启动时校验 Skill 白名单合法 |
-| `ToolHandler` | 五个 P0 Tool 实现：`AnalyzeEventTool`、`SummarizeConversationTool`、`DraftReplyTool`、`CreateQuestionTool`、`CreateTaskTool`；只调用 core/workbench 公开服务 |
+| `ToolHandler` | 六个 P0 Tool 实现：`QueryWorkbenchTool`、`AnalyzeEventTool`、`SummarizeConversationTool`、`DraftReplyTool`、`CreateQuestionTool`、`CreateTaskTool`；只调用 core/workbench 公开服务 |
 | `PromptBuilder` | 基础 system prompt（应用常量）+ Skill `prompt_template` + 会话历史 + 当前 `contextRefs` 解析摘要；不把权限声明交给模型决定，权限在 Tool 执行层强制 |
 | `ApprovalService` | 创建/查询审批；confirm/reject 幂等；超时扫描（TTL 10 分钟）；唤醒挂起 Run |
 | `AgentEventBus` / `SseStreamService` | Run 事件持久化到 `agent_trace_event` 并实时推送给 SSE 订阅者；支持 `afterSeq` 回放与断线重连 |
@@ -190,17 +198,17 @@ POST /api/agent/sessions/{id}/runs  → 校验/落用户消息 → 创建 agent_
 前端打开 GET /api/agent/runs/{runId}/stream?afterSeq=0（SSE，Authorization header）
 AgentRuntime（线程池异步执行）：
   1. 解析 contextRefs（服务端重新校验可见性）
-  2. 选择 Skill（若 run.skill_id 为空则用默认/管理员配置或入口指定），确定 allowedTools
-  3. loop（step <= maxSteps，默认 8；累计执行预算默认 120s，不含审批等待）：
+  2. skill_id 为空时通用六工具，否则验证并取指定 Skill 白名单
+  3. loop（默认最多 16 步；普通 120s，长摘要 900s，不含审批等待）：
      - 调 LLM 流式；文本增量写 agent_trace_event(text_delta) 并经 SSE 推送
      - 若模型返回 tool_calls：
-         a. 校验 tool 在白名单、参数符合 JSON Schema → 写 agent_tool_call(PROPOSED)
+         a. 校验 tool 在白名单、参数符合只读或写入提案 JSON Schema → 写 agent_tool_call(PROPOSED)
          b. readOnly=true：置 EXECUTING → 调对应领域服务（CurrentUser）→ 写结果/摘要 → SUCCEEDED/FAILED
          c. readOnly=false：写 ToolCall(PENDING_APPROVAL) + agent_tool_approval(decision=NULL, expires_at=now+10m)
             → Run 置 WAITING_APPROVAL → SSE 发 approval_required（含审批摘要，不暴露敏感参数）
             → 持久化挂起状态并释放工作线程；决策或过期时通过 ApprovalService 恢复
             → 本人 confirm/reject 与到期扫描在事务内按 Run、审批单顺序锁行，校验所属、状态和过期时间，条件更新 decision IS NULL；同一决策只唤醒一次
-            → confirm 先持久化 APPROVED，执行方以 APPROVED → EXECUTING 条件更新领取，重载当前用户并重新校验权限和参数。领取、领域写入、成功状态、审计同一事务，失败回滚后另记 FAILED，不自动重试
+            → confirm 同一事务校验并保存最终参数和 APPROVED，执行方以 APPROVED → EXECUTING 条件更新领取，重载当前用户并重新校验权限和参数。领取、领域写入、成功状态、审计同一事务，失败回滚后另记 FAILED，不自动重试
             → reject 或过期记 REJECTED，工具分别置 REJECTED 或 CANCELLED，不写业务数据。取消 Run 同时关闭待审批单，终态禁止恢复
          d. 将 tool_result 摘要回填给模型消息，继续 loop
      - 若模型返回普通文本结束：
@@ -208,35 +216,53 @@ AgentRuntime（线程池异步执行）：
   4. 任一异常/超时/取消：Run FAILED/CANCELLED/TIMEOUT，保存错误事件与已产生内容；不产生半成品写入
 ```
 
-- **SSE 重连**：`GET /api/agent/runs/{runId}/stream?afterSeq=N`：先查询并重放 `agent_trace_event` 中 `seq > N` 的事件；若 Run 仍活跃，注册 `SseEmitter` 接收后续实时事件；若已结束，重放后发送 end 并关闭。前端 `fetch-event-source` 断线后带最后 seq 自动重连。
-- **并发限制**：同一 session 同时最多一个活跃 Run（`RUNNING/WAITING_APPROVAL`）；Run 执行使用独立有界线程池（如 core 4 / max 8 / queue 50），提交失败返回 429/503；SSE 连接心跳每 15 秒 `: ping` 注释帧，超时由 `SseEmitter` 配置（建议 10 分钟，含审批等待）+ 心跳保活。
-- **取消**：`POST /api/agent/runs/{runId}/cancel` 将 Run 标记 CANCELLED，置中断标志并唤醒挂起审批，SSE 推 `run_finished(cancelled)`；已开始的只读 Tool 调用允许返回，写入 Tool 不会在取消后执行。
+- **SSE 重连**：`GET /api/agent/runs/{runId}/stream?afterSeq=N`：重放 `agent_trace_event` 中 `seq > N` 的事件；订阅实时流与回放交接时补查缺口，按 runId 和 seq 去重。终态回放到 `run_finished` 后关闭，不新增事件。断线后带最后连续处理的 seq 重连。
+- **并发限制**：同一用户跨 session 同时最多一个活跃 Run（`RUNNING/WAITING_APPROVAL`）；Run 执行使用独立有界线程池（如 core 4 / max 8 / queue 50），提交失败返回 429/503；SSE 连接心跳每 15 秒 `: ping` 注释帧，超时由 `SseEmitter` 配置（建议 10 分钟，含审批等待）+ 心跳保活。
+- **取消**：`POST /api/agent/runs/{runId}/cancel` 成功时将 Run 标记 CANCELLED，中断只读调度、关闭未决审批，SSE 推 `run_finished`。已领取执行的写入拒绝取消（409），以实际提交结果为准。
 - **数据脱敏**：`agent_trace_event.payload` 仅保存展示所需的状态/摘要（工具名、参数摘要、结果摘要、引用编号、审批状态、错误码/可读错误）；不保存模型思考过程原文、不保存 API Key、不保存完整敏感 Prompt。
 
 ### 4.3 Tool 契约与实现约束
 
 - 每个 Tool 定义：`name`、`description`、`inputSchema`（JSON Schema，用于生成 OpenAI tools 与后端校验）、`readOnly`、`handler`、参数摘要生成器（供审批卡/执行过程展示）。
 - 执行上下文 `ToolContext { CurrentUser, runId, toolCallId, approvalId? }`；Handler 禁止接受请求体传入的 userId/role 作为权限依据。
-- 参数校验：Jackson + JSON Schema 校验；额外领域校验（如 eventId 可见、负责人账号 ACTIVE、dueDate 格式）。校验失败写 `ToolCall FAILED` + 结构化错误返回给模型，不抛出 500 给前端。
+- 参数校验：使用 Jackson 按 schema 和领域规则校验（如事件可见、负责人账号 ACTIVE、dueText 日期有效）。非法工具调用记 `ToolCall FAILED` 并向模型返回结构化错误；待补提案与本人编辑校验见 §4.5。
 - Tool ↔ 领域服务映射：
+  - `query_workbench` → workbench 公开 `queryWorkbench(actor, criteria)`，只读；
   - `analyze_event` → `astra-workbench.WorkbenchQueryService.analyzeEvent(CurrentUser, eventId)`（只读、可见性裁剪）；
-  - `summarize_conversation` → `astra-core.MessageQuery.visibleMessages(CurrentUser, conversationId, messageIds, from, to, limit)`（只读；返回可见消息供 LLM 总结，截断/分页防超 token；结果附引用）；
+  - `summarize_conversation` → core 公开稳定分页与指定消息读取，全文分批及分层汇总，详见 §4.5；
   - `draft_reply` → 基于上下文读取服务（workbench/chat）+ LLM 生成草稿（只读，不发送）；
   - `create_question` → `astra-workbench.QuestionCommandService.create(CurrentUser, cmd)`（写入，需审批）；
   - `create_task` → `astra-workbench.TaskCommandService.create(CurrentUser, cmd)`（写入，需审批）。
-- **审批执行**：审批接口不直接信任 `agent_tool_call.arguments` 之外的客户端改写参数；确认时使用挂起时持久化的 arguments（重新 schema 校验）；写入服务内再次做权限/业务校验；执行成功/失败都追加 trace 并唤醒 Runtime。
+- **审批执行**：提案与可执行参数分开校验。只允许本人确认白名单字段；执行从已批准记录读取最终参数，重新校验服务端权限和业务约束。详见 §4.5。
 - **模型配置**：`ModelConfigService` 读写 `agent_model_config`；`api_key_encrypted` 加解密使用 `ASTRA_LLM_KEY_SECRET`（32 字节 Base64）；接口只返回 `apiKeyMasked`（如 `sk-****abcd`）与 `hasApiKey`；连通性测试用短超时调用 models/轻量请求，不返回 key；修改/测试写审计。
 
 ### 4.4 LLM 调用与流式细节
 
 - 请求格式遵循 OpenAI Chat Completions：`model / messages / tools / tool_choice / temperature / max_tokens / stream=true`；`base_url` 拼接 `/chat/completions`（兼容带或不带 `/v1`，由配置规范化）。
 - 流式解析：WebClient 读取 `text/event-stream` 的 `data:` 行；累积 tool_calls 分片（index/id/function.name/arguments 分片拼接）；直到 `finish_reason` 或 `[DONE]`；解析异常/上游超时按 Run FAILED 处理并推送错误事件。
-- 超时：连接/首包超时 15s、Run 累计执行 120s（不含审批等待）（可配置）；LLM 错误重试仅限连接级瞬时错误（1 次，且未产生任何 tool_call/内容前）；写入失败不自动重试以免重复执行。
-- 模型上下文裁剪：只携带会话历史最近 N 条（如 20 条）+ 当前 context 摘要；Tool 返回内容按配置截断；系统提示由基础常量 + Skill 模板构造；不将评测/敏感数据放进 prompt。
+- 超时：连接/首包超时 15s、普通 Run 累计执行 120s、长摘要 900s（不含审批等待）（可配置）；LLM 错误重试仅限连接级瞬时错误（1 次，且未产生任何 tool_call/内容前）；写入失败不自动重试以免重复执行。
+- 模型上下文裁剪：只携带最近 N 条对话历史（如 20 条）及当前引用摘要；外层 Tool 结果按结构压缩，保留覆盖说明与来源，不裁掉参与摘要的原文。系统提示由基础常量和可选 Skill 模板构造。
 
 ---
 
-### 4.5 并行开发的契约工具
+### 4.5 Iter 3 运行、摘要与审批（T2～T7、T9～T18）
+
+**用户级运行与恢复**。事务内按用户串行化创建 Run，校验会话归属、当前读查活跃运行、保存输入和引用、创建 Run，提交后调度。锁定范围见数据库设计 §3.3。冲突回滚并返回 `AGENT_RUN_ACTIVE`。运行和待审批均占用名额，不同用户可并行。登录先查询 active，有运行优先提示并恢复，否则新对话。刷新恢复当前会话及进度。浏览器断连不取消后端任务；SSE 连接到期后带 `afterSeq` 重连。
+
+**工作台与卡片**。`query_workbench` 调用 workbench 公开查询端口，参数限对象类型 `EVENT/QUESTION/TASK`、`filter`、`quickFilter`、`q`、`page/pageSize`，服务端补 actor，排序与可见性复用工作台。返回分页事实、内部 ID 和业务编号。`tool_result.refs` 驱动原生 Vue 卡片，正文只作安全 Markdown。TASK 必有可见父事件；无可见父事件的 QUESTION 独立打开。卡片每批查最多 20 个事件，失权项清空；禁止逐卡请求整份详情。
+
+**稳定读取**（#32）。Core 新增独立公开分页能力，保留 `MessageQuery.visibleMessages`。首请求固定用户、会话、北京时间窗和快照上界。按 §3.4 与发送方同序短暂锁定会话，用当前读取得该会话已提交最大 ID 后释放，禁止锁内调用模型。后续限定 `id ≤ 上界`，按 `(sent_at DESC, id DESC)` 严格从上一页尾之后读，单页 1～100，多探一条判断 `hasMore`。游标绑定 actor、会话、窗口、上界、排序版本和锚点，拒绝失效、篡改、跨人或跨会话复用；逐页复核权限。前提是历史消息无编辑/删除，同会话写入遵守同一锁。不能按连续 ID 推算数量。
+
+**分层摘要**。`summarize_conversation` 每次限定一个可读会话。今天、昨天、含今天的近 7/30 个自然日、指定起止日（含结束日，转为次日零时排他上界）、指定消息或全部；默认今天。仅指定消息时不叠加今天，按内部 ID 去重并整批校验，空窗不回退。混合引用先区分目标和证据，不把其他会话的 ID 传给本次摘要。
+
+1. 一次外层 Tool 内部完成 READ、MAP、REDUCE、FINAL。分页与模型分批分离。按上下文容量扣除指令、编码开销和输出预留，按消息顺序装批；超长单条按安全文本边界分段，保留 ID、分段序号，全部分段成功才计一次。禁止沿用 500 字摘录或把序列化结果从中间截断。中间模型调用只总结数据，不提供工具调用权限。
+2. 批次保留事实、决策、问题、任务、来源 ID。校验引用属于本批输入，多层归并去重并保留来源映射；只把受控汇总和有效引用回填外层模型。重试按同批次标识覆盖。空窗、部分、完整见 API §3.3。结果不完整时禁止自动发起写入。最终发布与历史读取前复核权限。
+3. 每轮外层模型请求计一步，含最终回答；审批恢复不归零。普通 120 秒，进入长摘要时整次累计上限切换至 900 秒，均为 16 步，等待审批独立计时。内部批次不计外层步数，另限模型输入、输出、累计调用和时间；预算按部署能力配置，单摘要并发最多 2，使用有界队列，避免占满外层执行池。瞬时失败每批最多重试一次。保留同工具、等价参数及同原因连续三次失败提前终止，猜测消息 ID 不计进展。
+4. 流中、调度前后及归并前检查取消、期限和权限。主动停止取消可中断的只读请求、停止后续批次、丢弃迟到结果；执行中的写事务按实际提交结果反馈。服务重启核实失去执行者的运行，终止并释放互斥，不自动重跑写入或跨进程续算。有效待审批从持久化记录恢复，超时由到期扫描处理。
+
+**审批**。区分可缺字段的提案 schema 和完整执行 schema。收到 `approval_required` 后按审批 ID 用 REST 取本人可编辑数据。提交时从持久化记录确定操作类型，校验归属、待审、有效期、必填、权限与来源；缺项可补，越权不得挂起替用户猜值。最终参数与决定在同一事务写入，保留原提案。条件更新领取一次，执行前重新加载当前用户和批准版本，重新校验，业务写入与成功审计同事务。给模型和历史卡片反馈最终值对应的安全摘要；审计只记工具、目标编号、变更字段名、数量、决定与结果，不存正文。拒绝/过期不写业务数据。
+
+### 4.6 并行开发的契约工具
 
 - HTTP 和 SSE 数据字段以 OpenAPI 为准。前端开发依赖 openapi-typescript 7 生成类型，yaml 2 解析契约用于 CI，ESLint 9 + typescript-eslint 8 + eslint-plugin-vue 9 检查代码。均不进入生产包。
 - Java 17 接口与 record 直接编译，使用父 POM 的测试依赖 JUnit、Mockito 和 app 测试中的 ArchUnit 1.3.0、Testcontainers MySQL 检查模块依赖。公共变更由验收分支集中提交，评审与接入顺序见 parallel-development.md。
@@ -298,12 +324,14 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 |---|---|---|---|
 | `mysql` | `mysql:8.0` | 内部 3306（本地开发可映射 13306） | 数据卷 `mysql-data`，初始化仅创建库和用户。Flyway 建表，健康检查用应用账号执行 `SELECT 1` |
 | `redis` | `redis:7-alpine` | 内部 6379 | 数据卷可持久化；不对外暴露（生产）；healthcheck `redis-cli ping` |
-| `backend` | 多阶段构建 Maven→JRE（`eclipse-temurin:17-jre`） | 内部 8080 | 依赖 mysql/redis healthcheck；环境变量注入配置；JVM 内存参数按环境设置；健康检查 `/actuator/health`（仅内网） |
-| `frontend` | Node 构建 `dist` → `nginx:1.27-alpine` | 80（默认映射至 127.0.0.1:8080） | 静态资源 + 反向代理 `/api`、SSE、`/actuator` 不外露；SPA history fallback |
+| `backend` | JRE 运行镜像（`eclipse-temurin:17-jre`），构建上下文仅复制宿主机 `mvn -B -DskipTests package` 生成的 `astra-app/target/astra-app-*.jar` | 内部 8080 | 依赖 mysql/redis healthcheck；环境变量注入配置；JVM 内存参数按环境设置；健康检查 `/actuator/health`（仅内网） |
+| `db-seed` | `mysql:8.0` 一次性初始化服务 | 无 | 依赖 backend healthy（Flyway 完成）；挂载 `database/02_seed_sample.sql`；仅当 `ASTRA_SEED_SAMPLE=true`（Compose 默认）且 `iam_user` 为空时导入一次，完成后退出 0；仅用于本地演示/测试，生产部署关闭或不启用 |
+| `frontend` | Node 构建 `dist` → `nginx:1.27-alpine` | 80（仅发布前端端口，默认映射至 `127.0.0.1:8080`，可覆盖宿主机地址和端口） | 依赖 backend healthy 与 db-seed 成功完成；静态资源 + 反向代理 `/api`、SSE、`/actuator` 不外露；SPA history fallback |
 | 可选 `backup` | 定时 dump（非 P0 必需） | — | 演示环境可手动 `mysqldump` |
 
 - 开发模式：按 [启动说明](../README.md) 初始化环境，`docker compose -f compose.yaml -f compose.dev.yaml up -d --wait mysql redis`，本机后端连接回环端口 13306、16379；前端 `npm run dev`（Vite 代理 `/api` 到 `http://localhost:8080`）。
-- 演示/一键模式：`docker compose up -d --build --wait --wait-timeout 240`；首次启动后执行 Flyway 自动建表；样例数据由启动脚本或手动导入（`database/02_seed_sample.sql`），生产 profile 不自动导入样例。
+- 演示/一键模式：宿主机先在 `backend/` 执行 `mvn -B -DskipTests package`，再 `docker compose up -d --build --wait --wait-timeout 240`；首次启动执行 Flyway 自动建表，随后 `db-seed` 自动导入样例数据（已有数据卷跳过；`ASTRA_SEED_SAMPLE=false` 可关闭）。该模式仅用于本地演示/测试，生产 profile 不自动导入样例。
+- 局域网演示：按 [启动说明](../README.md#同一局域网内访问) 将 `ASTRA_HTTP_BIND` 设置为宿主机局域网 IPv4。需要监听全部 IPv4 接口时可显式设置 `0.0.0.0`。局域网浏览器通过 Nginx 同源访问页面、REST 和 SSE。
 - Nginx 关键配置：
   - `location /api/` → `proxy_pass http://backend:8080;`，SSE 路径关闭 `proxy_buffering`、`proxy_read_timeout 600s`、HTTP/1.1；
   - `location /` → `try_files $uri $uri/ /index.html;`；
@@ -317,12 +345,16 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 | `SPRING_DATA_REDIS_HOST/PORT/PASSWORD` | Redis 连接 |
 | `ASTRA_JWT_SECRET` / `ASTRA_JWT_EXPIRE_MINUTES` | JWT 密钥（必须覆盖默认）与过期时间（默认 480） |
 | `ASTRA_LLM_KEY_SECRET` | 模型 API Key 加密主密钥（32 字节 Base64，env 注入） |
-| `ASTRA_AGENT_MAX_STEPS` / `ASTRA_AGENT_RUN_TIMEOUT_SECONDS` | Harness 最大步数（默认 8）/运行超时（默认 120） |
+| `ASTRA_AGENT_MAX_STEPS` / `ASTRA_AGENT_RUN_TIMEOUT_SECONDS` | Harness 最大步数（默认 16）/运行超时（默认 120） |
+| `ASTRA_AGENT_SUMMARY_TIMEOUT_SECONDS` | 长摘要整次累计秒数（默认 900，含切换前执行时间） |
+| `ASTRA_AGENT_SUMMARY_CONTEXT_TOKENS` / `ASTRA_AGENT_SUMMARY_MAX_CALLS` | 长摘要模型上下文预算（默认 8192）及内部调用上限（默认 2048），按模型容量下调 |
 | `ASTRA_AGENT_APPROVAL_TTL_MINUTES` | 审批 TTL（默认 10） |
 | `ASTRA_AGENT_THREAD_POOL_*` | Run 执行线程池大小/队列 |
 | `ASTRA_CORS_ALLOWED_ORIGINS` | 跨域白名单（dev：`http://localhost:5173`） |
 | `ASTRA_MESSAGE_DEDUPE_BUCKET_SECONDS` | 幂等窗口（默认 60） |
 | `ASTRA_LOG_LEVEL` | 日志级别（prod=INFO，禁止 DEBUG 打正文） |
+| `ASTRA_HTTP_BIND` / `ASTRA_HTTP_PORT` | Compose 前端入口在宿主机绑定的 IPv4 与 TCP 端口，分别默认 `127.0.0.1` 与 `8080` |
+| `ASTRA_SEED_SAMPLE` | Compose `db-seed` 开关（默认 `true`，仅本地演示/测试；生产设为 `false` 或不使用 Compose 种子服务） |
 
 - 不把真实密码/Key 提交到 git；提供 `.env.example`（仅占位）。
 - 数据库迁移：Flyway 启动时自动执行；回滚策略为新增修复脚本，不手动改库。
@@ -348,7 +380,7 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 | 后端集成测试 | `@SpringBootTest` + Testcontainers MySQL 8 / Redis | Mapper/事务/外键/唯一键（幂等冲突、`direct_key`、个人待办唯一）；Security Filter/JWT；MockMvc API；Flyway 迁移可重复 |
 | 契约测试 | Springdoc OpenAPI + MockMvc 校验 / 前端基于契约 mock | 请求/响应结构与错误码一致；关键用例（登录、消息、工作台、Agent SSE、审批） |
 | 前端单元/组件测试 | Vitest + Vue Test Utils + jsdom | SSE 事件解析/重连游标、store、上下文 chip、ApprovalCard/TraceTimeline/错误态、Markdown 清洗、路由守卫展示 |
-| E2E 测试 | Playwright（针对 Docker Compose 演示环境） | 登录；发送/引用/@消息；工作台筛选/详情/来源消息；工作台回复→问题已回复；Agent `@this` 事件分析（用假/可控 LLM stub 或 mock 模式）；消息 AI 总结；写入 Tool 审批确认/取消；管理员配置 Skill/模型/审计；通讯录发起单聊；权限 403 |
+| E2E 测试 | Playwright（针对 Docker Compose 演示环境） | 登录；发送/引用/@消息；工作台筛选/详情/来源消息；工作台回复→问题已回复；左栏显式引用 事件分析（用假/可控 LLM stub 或 mock 模式）；消息 AI 总结；写入 Tool 审批确认/取消；管理员配置 Skill/模型/审计；通讯录发起单聊；权限 403 |
 | 视觉/可访问性 | Playwright 截图对比（可选）、Lighthouse/axe 手工抽查 | 关键页面 1440 基准与 1024 断点；Figma 还原度验收；焦点管理/对比度（依据 ui-design） |
 | 安全/专项测试 | 手工 + 自动化脚本 | 非成员越权、停用账号、管理员读消息被拒、API Key 不回传、审计不含正文、注入字符串不越权、重复提交幂等 |
 
@@ -363,7 +395,7 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 - 集成/E2E 使用 `database/02_seed_sample.sql` 导入演示数据；账号：`U011`（一线）、`U008`（运维）、`U005`（经理）、`SA01`（管理员），默认密码 `Astra@2026`（测试环境专用）。
 - 测试隔离：每个 E2E 用例使用独立数据/或在导入后按需重置库；不要依赖共享本地状态。
 - UI 视觉基线：Figma 画板（`docs/ui-design.md` §7）+ 设计 token `docs/design-tokens.json`；关键页截图基线随实现建立。
-- 原型 `prototype/` 不参与任何自动测试；仅作对照参考。
+- [双栏静态稿](../prototype/双栏界面静态稿.html) 仅作视觉对照，不作为自动化业务测试、构建或部署的输入。
 
 ### 8.4 CI/质量门禁（建议流水线）
 
@@ -381,7 +413,7 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 | M0 基础骨架 | 创建 `backend/` Maven 多模块 + `astra-app` 启动、统一响应/异常、Flyway、Docker Compose、`frontend/` Vite 基础与 token/样式、CI 初始流水线 | 共同，先冻结 `ApiResponse/CurrentUser` |
 | M1 core 与登录 | `astra-core`：认证/JWT、账号/部门/通讯录、会话/消息/搜索/幂等、SSE 聊天事件、审计服务；前端登录+外壳+消息+通讯录 | 后端聊天 + 前端并行；OpenAPI 契约先行（步骤 5） |
 | M2 workbench | `astra-workbench`：事件/证据/问题/任务/个人待办领域与读模型、回复编排；前端工作台页面 | 依赖 M1 core 接口 |
-| M3 agent | `astra-agent`：Harness/Run/SSE/审批/Tool、Skill/模型配置、审计；用 Stub LLM 先完成；前端 Agent 弹窗/审批卡/系统管理 Agent 配置页 | 依赖 M1/M2 Tool 服务接口 + 契约 |
+| M3 agent | `astra-agent`：Harness/Run/SSE/审批/Tool、Skill/模型配置、审计；用 Stub LLM 先完成；前端常驻 Agent/审批卡/系统管理 Agent 配置页 | 依赖 M1/M2 Tool 服务接口 + 契约 |
 | M4 系统管理与联调 | 用户/角色管理、审计日志页、全链路联调、E2E/安全/视觉验收 | 全部 |
 | P1 | 工作回顾、数据看板、个人记忆/个人 Skill | M4 后迭代 |
 
@@ -419,6 +451,6 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 | TD-07 | Markdown/SSE 前端依赖 | `markdown-it` + `DOMPurify`；`@microsoft/fetch-event-source` |
 | TD-08 | API Key 加密 | AES-256-GCM + 环境变量主密钥；DB 存密文；接口只返回掩码 |
 | TD-09 | 集成测试数据库/环境 | Testcontainers MySQL 8 + Redis；不让 CI 依赖 H2 或本机库 |
-| TD-10 | 审批 TTL/超时 | 审批 10 分钟、Run 累计执行 120 秒（不含审批等待）、最大 8 步（均可配置），由 Harness 定时扫描与前端可取消配合 |
+| TD-10 | 审批 TTL/超时 | 审批 10 分钟，普通/长摘要 Run 累计 120/900 秒（不含审批等待），外层最多 16 步，均可配置 |
 
 以上默认项评审确认后写入开发约束（步骤 7）；若需调整（例如换用 Spring AI、改用 WebSocket、选其他 UI 库），请先更新本方案再进入编码。

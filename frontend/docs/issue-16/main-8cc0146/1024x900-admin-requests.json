@@ -1,0 +1,726 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE013",
+      "role": "ADMIN",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE013",
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "1"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "1"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "1"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "FRONTLINE",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "FRONTLINE",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "FRONTLINE",
+      "status": "DISABLED",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "FRONTLINE",
+      "status": "DISABLED",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "FRONTLINE",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "FRONTLINE",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "OPS",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "OPS",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-23T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE013",
+      "page": "1",
+      "pageSize": "100"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-29T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "actorId": "13",
+      "q": "LIVE012",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "FRONTLINE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "FRONTLINE",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "FRONTLINE",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "1"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE012",
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEPG",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEPG",
+      "page": "2",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEPG",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEPG",
+      "page": "2",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEPG",
+      "role": "OPS",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEPG",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEPG",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEPG",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "分页合成05",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "分页合成05",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "联调测试组",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "NO_SUCH_USER_XYZ",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEPG",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEPG",
+      "role": "OPS",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVEBUILT",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE013",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "1"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE013",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE013",
+      "role": "ADMIN",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE013",
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "1"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "role": "ADMIN",
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "status": "ACTIVE",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-23T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-23T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "page": "2",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-23T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-23T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "page": "1",
+      "pageSize": "50"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-23T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-29T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-30T16:00:00.000Z",
+      "to": "2026-12-31T15:59:59.999Z",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-23T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE013",
+      "page": "1",
+      "pageSize": "100"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-23T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "actorId": "13",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "NO_SUCH_ACTOR_XYZ",
+      "page": "1",
+      "pageSize": "100"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-23T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE013",
+      "page": "1",
+      "pageSize": "100"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-29T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "actorId": "13",
+      "actionType": "ACCOUNT_ROLE_CHANGED",
+      "q": "LIVE012",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/users",
+    "params": {
+      "q": "LIVE013",
+      "page": "1",
+      "pageSize": "100"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-29T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "actorId": "13",
+      "actionType": "ACCOUNT_ROLE_CHANGED",
+      "q": "NO_MATCH_AUDIT_XYZ",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "from": "2026-12-23T16:00:00.000Z",
+      "to": "2026-12-30T15:59:59.999Z",
+      "page": "1",
+      "pageSize": "20"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "page": "1",
+      "pageSize": "100"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit-logs",
+    "params": {
+      "page": "2",
+      "pageSize": "100"
+    }
+  }
+]

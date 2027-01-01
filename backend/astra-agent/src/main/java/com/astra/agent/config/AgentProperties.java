@@ -1,0 +1,62 @@
+package com.astra.agent.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/** Runtime limits for the single Agent runtime. */
+@ConfigurationProperties(prefix = "astra.agent")
+public class AgentProperties {
+  private int maxSteps = 8;
+  private int runTimeoutSeconds = 120;
+  private int approvalTtlMinutes = 10;
+  private int threadPoolSize = 4;
+  private int threadPoolQueue = 50;
+  private int approvalScanMs = 5000;
+
+  public int getMaxSteps() {
+    return maxSteps;
+  }
+
+  public void setMaxSteps(int maxSteps) {
+    this.maxSteps = maxSteps;
+  }
+
+  public int getRunTimeoutSeconds() {
+    return runTimeoutSeconds;
+  }
+
+  public void setRunTimeoutSeconds(int runTimeoutSeconds) {
+    this.runTimeoutSeconds = runTimeoutSeconds;
+  }
+
+  public int getApprovalTtlMinutes() {
+    return approvalTtlMinutes;
+  }
+
+  public void setApprovalTtlMinutes(int approvalTtlMinutes) {
+    this.approvalTtlMinutes = approvalTtlMinutes;
+  }
+
+  public int getThreadPoolSize() {
+    return threadPoolSize;
+  }
+
+  public void setThreadPoolSize(int threadPoolSize) {
+    this.threadPoolSize = threadPoolSize;
+  }
+
+  public int getThreadPoolQueue() {
+    return threadPoolQueue;
+  }
+
+  public void setThreadPoolQueue(int threadPoolQueue) {
+    this.threadPoolQueue = threadPoolQueue;
+  }
+
+  public int getApprovalScanMs() {
+    return approvalScanMs;
+  }
+
+  public void setApprovalScanMs(int approvalScanMs) {
+    this.approvalScanMs = approvalScanMs;
+  }
+}

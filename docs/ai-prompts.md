@@ -1,5 +1,7 @@
 # Astra-Ultra 五人并行开发 AI 提示词
 
+> Iter 3 按 [十项分工](parallel-development.md) 及对应任务正文执行。派单后仍需等待用户明确开启第 8 步；在此之前只读核对，不执行下列默认开发任务。
+
 每位成员在独立克隆或工作树中开启一个新会话，复制本人章节的整个代码块即可。五段都能单独使用。前端、群聊、工作台、Agent 分别对应四条开发分支，第五人负责验收协调。
 
 **首轮先由验收负责人核对公共基线和门禁。** 其他人可以同时做只读审查和测试设计。基线合入 main 后同步各自分支，按 [并行开发指南](parallel-development.md) 和 [验收门禁](acceptance-gates.md) 开工。提示词本身不代表门禁已经通过。
@@ -13,12 +15,12 @@
 
 开工检查
 1. 先读 AGENTS.md，执行 git status --short --branch、git log -3 --oneline、git worktree list。确认自己使用独立工作目录，分支正确，无他人改动混入。不得切换他人工作目录的分支、清理他人代码或直接改 main。
-2. 读 docs/parallel-development.md、docs/acceptance-gates.md、docs/development-constraints.md、docs/github-mcp-workflow.md，再按任务查 requirements.md、domain-model.md、technical-design.md、api-design.md、openapi.yaml。重点看 docs/ui-design.md、docs/design-tokens.json、frontend/README.md、frontend/src/api/generated.d.ts 和 frontend/src/api/context.ts。
+2. 读 docs/parallel-development.md、docs/acceptance-gates.md、docs/development-constraints.md、docs/github-mcp-workflow.md，再按任务查 requirements.md、domain-model.md、technical-design.md、api-design.md、openapi.yaml。重点看 docs/ui-design.md、docs/design-tokens.json、frontend/README.md、frontend/src/api/generated.d.ts 和 frontend/src/api/context.ts。双栏改版先查 docs/prototype-inventory.md，唯一视觉参考是 prototype/双栏界面静态稿.html。禁止从历史版本参考旧原型，禁止直接复制静态稿到正式工程。
 3. 以用户本轮明确任务或已分派的 [ITER n][frontend] 为准。核对基线已合入 main、本人分支已同步、G0 签署和当前门禁记录。若材料缺失或基线尚未合入，只做只读审查，给出问题、可执行测试用例和具体阻塞。G0 签署后无其他任务时执行下述 M0 默认任务。G1 放行后按获批任务开展业务开发，后续里程碑仅供规划。
 4. 用三句话说明本轮目标、改动路径、验收方式，然后继续工作。先写失败测试，再实现并复测。上游尚未就绪时用测试替身验证本模块，不为联调修改其他组文件。
 
 M0 默认任务：用现有 Vue 3、TypeScript、Pinia 和 Vue Router 建立登录占位、布局外壳、业务与管理路由隔离、加载及错误状态。按设计 token 建立样式映射。用 Vitest 写成功、空数据、401、403、409 的契约样例，先让登录到消息列表的页面路径可用。若缺 Playwright 依赖，提出 M0 依赖申请，不影响其他工作。
-M1 先联调登录、个人资料、会话、通讯录、引用、@ 和聊天 SSE。M2 接工作台、来源消息、答复、个人待办和会话相关事项。M3 做统一 Agent 弹窗、审批卡、Skill 和模型配置。M4 完成账号和审计页。以当前迭代为限，不一次开发所有页面。
+Iter 3 按 FR-SHELL 和 F1～F4 分工处理常驻左栏、右侧标签、消息与工作台、显式引用、摘要进度和可编辑审批。保持聊天与 Agent 各自的输入和订阅，右栏不得自动改变 Agent 会话或引用。
 
 接口与并行方式
 - 从 generated.d.ts 引用 operations 和 components，用 satisfies 约束测试数据。REST 走 src/api，SSE 走 src/sse。后端未就绪时在测试中替换请求层，禁止生产假登录、身份切换或失败时回退假数据。
@@ -99,12 +101,12 @@ M0 默认任务：在 src/test 构建 Core 接口替身与可见性样例。以�
 4. 用三句话说明本轮目标、改动路径、验收方式，然后继续工作。先写失败测试，再实现并复测。上游尚未就绪时用测试替身验证本模块，不为联调修改其他组文件。
 
 M0 默认任务：在 src/test 建立确定性的 Stub LLM、假时钟及 Core、Workbench 测试替身。准备正常回答、拒绝、过期、重放、重复确认和越权情形。按 OpenAPI 构造 10 种事件样例，列出各自必须字段。测试和 CI 不依赖真实密钥或模型。
-获批业务任务后按顺序交付会话和 Run、SSE 持久化与重连、工具注册和审批、Skill 与模型配置。只有一个通用助手，由前端统一弹窗使用。
+获批业务任务后按 A1、A2 交付。只有一个通用助手，由前端常驻左栏使用。
 
 实现与验收
 - 只操作 agent_*。业务数据只通过 core.api 与 workbench.api 获取。请求身份和异步 Run 所有人均以服务端记录为准；上下文和审批执行前都重新校验权限。禁止模型代发、直连数据库或返回私有推理。
-- 只读工具限 analyze_event、summarize_conversation、draft_reply，草稿不发送。写工具限 create_question、create_task，必须等待 Run 本人确认，以持久化参数调用工作台接口。
-- 同一会话只允许一个活跃 Run。事件先落库再推送，按 runId + seq 去重，afterSeq 只回放更大的序号。恢复时能重建待审批卡。审批等待暂停运行预算；验证取消、过期、拒绝、双击与确认后角色变化。领取调用和业务写入按技术方案保证事务一致。
+- 只读工具限 query_workbench、analyze_event、summarize_conversation、draft_reply，草稿不发送。写工具限 create_question、create_task，必须等待 Run 本人补齐并确认，以持久化的最终批准参数调用工作台接口。
+- 同一用户跨会话只允许一个活跃 Run。事件先落库再推送，按 runId + seq 去重，afterSeq 只回放更大的序号。恢复时能重建待审批卡。审批等待暂停运行预算；验证取消、过期、拒绝、双击与确认后角色变化。领取调用和业务写入按技术方案保证事务一致。
 - 测试已结束 Run 不再执行、并发确认只写一次、断线可连续回放、超时无业务写入、停用 Skill 不可用、密钥省略时保留且查询只返回掩码。
 
 协作和交付
@@ -125,7 +127,7 @@ M0 默认任务：在 src/test 建立确定性的 Stub LLM、假时钟及 Core�
 3. 按需求查 docs/requirements.md、domain-model.md、technical-design.md、database-design.md、api-design.md、openapi.yaml、ui-design.md，检查字段、枚举、权限、时间、分页、幂等、事务、SSE 及 Java api 包是否一致。
 
 公共职责
-- 维护父 POM、astra-app 装配和配置、CI、部署、迁移号、seed 及验收证据。Core 提供 common、安全链和 OpenAPI 技术方案，验收分支协调公共修改。跨模块变更先评估 [CR]，明确影响、替代方案、兼容性与测试；先合契约再由四组同步。禁止更改已执行迁移、重建共享数据库或修改 prototype/。
+- 维护父 POM、astra-app 装配和配置、CI、部署、迁移号、seed 及验收证据。Core 提供 common、安全链和 OpenAPI 技术方案，验收分支协调公共修改。跨模块变更先评估 [CR]，明确影响、替代方案、兼容性与测试；先合契约再由四组同步。禁止更改已执行迁移、重建共享数据库或未经用户明确授权替换 prototype/ 静态稿。
 - 只在本轮授权范围内直接修复公共问题。涉及业务实现的问题写明文件、复现方法、影响、负责模块和复验条件，交还对应负责人。普通及公共 PR 无需人工批准。按验收门禁 §6.2 检查最新提交的三项 CI、讨论和阻断缺陷。验收负责人可在授权范围内合并自己的验收 PR。
 - 四份任务分别对应 dev/frontend、dev/core、dev/workbench、dev/agent。每份列出目标、FR/BR/UC、可写目录、上游接口、测试替身、验收步骤、交付证据、阻塞和依赖。各自只在独立工作树开发。不要让四组同时改 OpenAPI、app、父 POM 或迁移文件。
 

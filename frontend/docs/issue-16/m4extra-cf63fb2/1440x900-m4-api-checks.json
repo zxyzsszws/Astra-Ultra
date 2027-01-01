@@ -1,0 +1,105 @@
+{
+  "width": 1440,
+  "skill": {
+    "id": 2,
+    "name": "合成技能90428",
+    "allowedTools": [
+      "analyze_event"
+    ],
+    "enabled": true
+  },
+  "model": {
+    "baseUrl": "http://127.0.0.1:18481/v1",
+    "model": "astra-live-stub",
+    "maskChanged": true,
+    "keepOnOmit": true,
+    "noKeyInResponsesAuditPageOrLogs": true
+  },
+  "checks": [
+    {
+      "label": "B1 admin GET conversations",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "label": "B1 admin GET conversation messages",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "label": "B1 admin POST message",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "label": "B1 admin GET chat stream",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "label": "B1 admin GET workbench list",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "label": "B1 admin GET workbench item",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "label": "B1 admin GET agent sessions",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "label": "B1 business GET conversations",
+      "status": 200,
+      "code": "OK"
+    },
+    {
+      "label": "B1 business GET skills admin",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "label": "B1 business GET model admin",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "label": "B1 business POST skill admin",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "label": "B2 ensure Stub model config",
+      "status": 200,
+      "code": "OK"
+    },
+    {
+      "label": "B2 reject allowed write tool",
+      "status": 200,
+      "code": "OK"
+    },
+    {
+      "label": "B2 invalid Skill tool",
+      "status": 400,
+      "code": "VALIDATION_ERROR"
+    },
+    {
+      "label": "B2 disabled Skill run",
+      "status": 400,
+      "code": "VALIDATION_ERROR"
+    },
+    {
+      "label": "B2 missing Skill run",
+      "status": 400,
+      "code": "VALIDATION_ERROR"
+    },
+    {
+      "label": "B3 invalid model temperature",
+      "status": 400,
+      "code": "VALIDATION_ERROR"
+    }
+  ]
+}

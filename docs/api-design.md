@@ -1,9 +1,9 @@
-# Astra API 接口契约说明（步骤 5）
+# Astra API 接口契约说明 · Iter 3
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | v0.2（并行开发评审基线） |
-| 日期 | 2026-12-28 |
+| 版本 | v0.3.0（已确认的目标，交付进度见验收门禁） |
+| 日期 | 2027-01-01 |
 | 契约文件 | **`docs/openapi.yaml`**（OpenAPI 3.0.3） |
 | 输入 | `docs/requirements.md`、`docs/domain-model.md`、`docs/ui-design.md`、`docs/database-design.md`、`docs/technical-design.md` |
 | 配套验证 | 在 frontend 执行 `npm run api:check`，输出当前操作、模型和引用计数 |
@@ -34,7 +34,7 @@
 | 401 | `UNAUTHORIZED` / `TOKEN_EXPIRED` / `AUTH_ACCOUNT_DISABLED` | 未登录、凭据或令牌无效、令牌过期、已核实身份的停用账号 |
 | 403 | `FORBIDDEN` | 角色不足、非会话成员、证据/事件不可见、管理员越界等 |
 | 404 | `NOT_FOUND` | 资源不存在或对当前用户不可见（避免泄露存在性） |
-| 409 | `CONFLICT` / `APPROVAL_ALREADY_DECIDED` / `AGENT_RUN_ACTIVE` | 业务冲突；审批已处理/过期；同会话已有活跃 Run |
+| 409 | `CONFLICT` / `APPROVAL_ALREADY_DECIDED` / `AGENT_RUN_ACTIVE` | 业务冲突；审批已处理/过期；同用户已有活跃 Run |
 | 429 | `RATE_LIMITED` / `AGENT_BUSY` | 登录限流、Agent 线程池/并发超限 |
 | 500 | `INTERNAL_ERROR` / `LLM_UPSTREAM_ERROR` | 服务内部错误；模型上游异常（Agent 场景可读提示） |
 
@@ -49,8 +49,8 @@
 ### 1.4 幂等与并发
 
 - 聊天和工作台回复均执行 BR-13。发送人、会话、引用、正文在 60 秒内相同需查重；可额外传 X-Idempotency-Key（同一发送人和会话下原请求键保留 24 小时，重试复用该键）。完整请求相同返回 200、同一 message.id、deduplicated=true；不同入口、问题、引用证据或提及等参数冲突返回 409 CONFLICT，不补绑或谎报成功。首次成功 deduplicated=false。详见技术方案 §3.4。
-- 审批仅限 Run 本人。已决策后同向重试返回原决策，不重复执行；反向请求、超时或取消后提交返回 409 APPROVAL_ALREADY_DECIDED。过期记 REJECTED，工具置 CANCELLED，主动拒绝工具置 REJECTED。等待期间暂停 120 秒运行预算，审批独立有效 10 分钟。
-- Agent Run：同一会话同时最多一个 `RUNNING/WAITING_APPROVAL`，违反返回 `409 AGENT_RUN_ACTIVE`。
+- 审批仅限本人。确认同参幂等，异参、反向、已过期或取消后确认返回 409。过期记 REJECTED，工具置 CANCELLED；主动拒绝工具置 REJECTED。等待不计入执行时间，独立有效 10 分钟。
+- 同一用户跨会话最多一个 `RUNNING/WAITING_APPROVAL`，违反返回 `409 AGENT_RUN_ACTIVE`，通过 `GET /api/agent/runs/active` 恢复。
 - 问题答复：只能通过 `POST /api/workbench/replies`（可带 `questionId`）完成：由 workbench 编排，在同一事务内调用 core 发送普通消息 + 写 `wb_question_reply` + 将问题状态置 `REPLIED`；`POST /api/conversations/{conversationId}/messages` 是 core 的普通聊天接口，不接收 `questionId`、不访问工作台表、不改变问题状态。
 
 ---
@@ -78,11 +78,12 @@
 | `GET /api/directory/users/{userId}` | 资料卡（含共同可见群聊） | FR-DIR-04 |
 | `GET /api/directory/groups` | 当前可读群聊（搜索/分页） | FR-DIR-02 |
 
-### 2.3 Chat（7，含 SSE）
+### 2.3 Chat（8，含 SSE）
 
 | 方法与路径 | 说明 | 需求 |
 |---|---|---|
 | `GET /api/conversations` | 我的会话列表（filter=all/group/dm/at、q、分页） | FR-MSG-01/02/09 |
+| `GET /api/messages/candidates` | 可见消息候选，按 `q` 匹配编号或正文，可带 `conversationId`，分页 | FR-MSG-12、FR-AGENT-01/06 |
 | `POST /api/conversations/direct` | 获取或创建与指定用户单聊（通讯录/资料卡「发消息」入口调用） | FR-DIR-05、FR-MSG |
 | `GET /api/conversations/{conversationId}` | 会话信息（成员、可见消息数） | FR-MSG-06 |
 | `GET /api/conversations/{conversationId}/messages` | 会话消息游标分页 | FR-MSG-03 |
@@ -92,18 +93,20 @@
 
 会话列表和聊天 SSE 对未认证请求返回 401，对已认证的系统管理员返回 403 `FORBIDDEN`。SSE 拒绝响应在建流前返回 JSON 错误体，客户端收到 403 后停止重连。
 
-### 2.4 Workbench（6）
+### 2.4 Workbench（8）
 
 | 方法与路径 | 说明 | 需求 |
 |---|---|---|
 | `GET /api/workbench/conversations/{conversationId}/questions` | 会话弹层相关事项分页，含可见答复消息 ID；与 core 会话信息独立加载 | FR-MSG-06、FR-WB-05 |
-| `GET /api/workbench/events` | 工作台列表（filter=mine/other/all、q、分页） | FR-WB-01/02/03/04 |
+| `GET /api/workbench/events` | 分类、q、分页，可叠加 `quickFilter=awaitingReply` 或 `myTasks`，返回匹配 ID | FR-WB-01～04/12 |
+| `GET /api/workbench/candidates` | `type=EVENT` 或 `QUESTION`，按 `q` 分页查找可见对象 | FR-WB-09、FR-AGENT-01/06 |
+| `GET /api/workbench/events/overviews` | `eventIds=2,7`，每批 1～20 个去重 ID，按序返回可见子集 | FR-WB-13、FR-AGENT-05 |
 | `GET /api/workbench/items/{itemType}/{itemId}` | 事件/独立问题详情（进展、问题、任务、证据、个人待办） | FR-WB-05 |
 | `POST /api/workbench/replies` | 工作台回复（已有可写会话、证据引用、可选关联问题） | FR-WB-06、FR-MSG-10 |
 | `PUT /api/workbench/tasks/{taskId}/personal-todo` | 加入/编辑个人待办 | FR-WB-07 |
 | `DELETE /api/workbench/tasks/{taskId}/personal-todo` | 取消个人待办 | FR-WB-07 |
 
-### 2.5 Agent（10）
+### 2.5 Agent（12）
 
 | 方法与路径 | 说明 | 需求 |
 |---|---|---|
@@ -112,13 +115,15 @@
 | `GET /api/agent/sessions/{sessionId}` | 会话详情与消息历史 | FR-AGENT-01/08 |
 | `DELETE /api/agent/sessions/{sessionId}` | 删除自己的会话历史 | FR-AGENT-01 |
 | `POST /api/agent/sessions/{sessionId}/runs` | 创建运行（content、contextRefs、可选 skillId） | FR-AGENT-01/04 |
+| `GET /api/agent/runs/active` | 本人活跃 Run 及 sessionId，没有时 `data=null` | FR-AGENT-10 |
 | `GET /api/agent/runs/{runId}/stream` | SSE 流式输出 + 执行过程（`afterSeq` 回放重连） | FR-AGENT-02/03 |
 | `GET /api/agent/runs/{runId}` | 运行状态与轨迹事件（兜底/回看） | FR-AGENT-03/08/09 |
 | `POST /api/agent/runs/{runId}/cancel` | 取消运行（含审批等待） | FR-AGENT-04/09 |
-| `POST /api/agent/approvals/{approvalId}/confirm` | 用户确认执行写入 Tool | FR-AGENT-06 |
+| `GET /api/agent/approvals/{approvalId}` | 本人未决表单，含工具、已知字段、待补字段和到期时间；`Cache-Control: no-store` | FR-AGENT-06 |
+| `POST /api/agent/approvals/{approvalId}/confirm` | 可带完整最终参数；用户本人确认执行 | FR-AGENT-06 |
 | `POST /api/agent/approvals/{approvalId}/reject` | 用户取消写入 Tool | FR-AGENT-06 |
 
-> Tool 清单由后端注册表约束（`analyze_event`、`summarize_conversation`、`draft_reply` 只读；`create_question`、`create_task` 写入需审批）；不对前端暴露任意 Tool 调用接口。Agent 上下文 `@this` 通过 `contextRefs: [{type, id}]` 传递，服务端重新校验可见性。
+> 通用 Agent 默认六个工具，指定 Skill 取其启用白名单；`query_workbench`、`analyze_event`、`summarize_conversation`、`draft_reply` 只读，`create_question`、`create_task` 写入需本人审批。不暴露任意 Tool 调用接口。
 
 ### 2.6 Admin（11）
 
@@ -137,6 +142,15 @@
 | `GET /api/admin/audit-logs` | 审计日志（时间/操作人/类型/关键词/分页，只读） | FR-ADMIN-04 |
 
 ---
+
+### 2.7 Iter 3 调用约定（OpenAPI 0.3.0）
+
+- 候选复用 `q/page/pageSize`，先裁剪权限再分页、计数。会话用原 `listConversations`；消息正文检索由 Core 完成。定位即使命中缓存也要重新请求 `GET /api/messages/{messageId}`。稳定摘要分页只在 Java 公开端口提供。
+- 快捷筛选与分类、关键词取交集。`counts` 在分类和分页前计算，同一事件只占一行。`matchedQuestionIds`、`matchedTaskIds` 给出全部匹配项，导航与刚取回的可见 ID 取交集；数据变化时刷新。事件级消息不传 `questionId`。
+- `WorkbenchDetail.updatedAt` 与概览按相同可见数据计算；问题来源用 `sourceMessageIds` 关联 `sources`。仅当可确定唯一来源会话且已从会话列表或详情取得 `canSend=true` 时默认选中。旧响应缺字段时不推定目标可写。切换时清除跨会话引用，发送时服务端重新校验。
+- `POST .../runs` 先返回 `RunCreated`，再订阅 SSE。用户级冲突时查询 active，复用本人 `sessionId/runId`。`tool_result.refs` 驱动卡片和定位；按运行去重并批量读取概览。历史记录从 `AgentRunDetail.traceEvents` 恢复引用，失权对象不使用旧数据回填。
+- `approval_required` 只给索引及脱敏摘要。未决详情经本人鉴权读取，过期或已决返回 409。新前端确认例：`{"arguments":{"eventId":2,"text":"核对复测结果","ownerId":null,"dueText":null,"sourceMessageIds":[803]}}`。以持久化工具名选择 `ApprovedQuestion` 或 `ApprovedTask`，拒绝未知字段、错分支、空白必填和非法日期；来源列表必传、允许空。旧客户端无 body 仅能确认合法完整原稿。
+- 表单校验失败 400 保持待审批；越权 403/404 不泄露对象；同一批准内容重试返回原决定，异参返回 409 `CONFLICT`，反向、过期或取消后确认返回 409 `APPROVAL_ALREADY_DECIDED`。规范化可空字段、去除文本首尾空白、来源按去重 ID 集合比较。`ApprovalResult` 表示决定；最终写入结果以 `tool_result` 或运行详情为准。
 
 ## 3. SSE 事件契约
 
@@ -165,21 +179,27 @@ data: {"conversationId":4,"messageId":10086,"senderId":8,"sentAt":"2026-11-03T11
 | type | payload（约定） | 说明 |
 |---|---|---|
 | `run_started` | `{ runId, sessionId }` | 运行开始 |
-| `status` | `{ status, message? }` | 状态摘要（如准备中、调用模型、执行工具），不展示私有推理 |
+| `status` | `{ status, message?, progress? }` | 状态摘要（如准备中、调用模型、执行工具），不展示私有推理 |
 | `text_delta` | `{ delta }` | 助手回答文本增量 |
 | `text` | `{ text, messageId? }` | 可选完整分段/最终文本（如前端需要） |
 | `tool_call` | `{ toolCallId, toolName, readOnly, argumentsSummary }` | Tool 调用开始（参数仅摘要） |
-| `tool_result` | `{ toolCallId, toolName, status, resultSummary, refs? }` | Tool 结果摘要（`refs` 可含消息/问题/任务编号） |
+| `tool_result` | `{ toolCallId, toolName, status, resultSummary, refs?, coverage? }` | Tool 结果摘要（`refs` 可含消息/问题/任务编号） |
 | `approval_required` | `{ approvalId, toolCallId, toolName, summary, expiresAt }` | 写入 Tool 等待用户确认；前端展示确认卡片 |
 | `approval_decided` | `{ approvalId, decision, toolStatus }` | 用户确认/拒绝/超时后的状态 |
 | `error` | `{ code, message, retryable }` | 可读错误；客户端可重试/提示 |
 | `run_finished` | `{ status, messageId?, errorCode? }` | 终止事件；随后服务端关闭流 |
 
-- **写入 Tool 审批流程**：`tool_call`（readOnly=false）→ `approval_required` → 前端调 `POST /api/agent/approvals/{approvalId}/confirm|reject` → 服务端恢复运行 → `approval_decided` → `tool_result` → 后续文本/完成。确认/取消的 REST 响应 `ApprovalResult` 同时返回，SSE 负责同步弹窗/流程。
-- `contextRefs`：`POST /api/agent/sessions/{sessionId}/runs` 请求体携带 `[{type, id}]`；前端将 `@this` chip 转为对应 `EVENT/QUESTION/CONVERSATION/MESSAGE` id，服务端按当前用户权限解析；伪造/不可见返回 `403` 或在该 Run 内 `error`（不调用模型）。
+- **写入 Tool 审批流程**：`tool_call`（readOnly=false）→ `approval_required` → 前端调 `POST /api/agent/approvals/{approvalId}/confirm|reject` → 服务端恢复运行 → `approval_decided` → `tool_result` → 后续文本/完成。确认/取消的 REST 响应 `ApprovalResult` 同时返回，SSE 负责同步左栏/流程。
+- `contextRefs`：发送 `[{type,id}]`，最多 20 项，按类型和内部 ID 去重。字段缺省继承、`[]` 清空、非空替换，显式 null 非法；新前端始终传全量。服务端校验 EVENT/QUESTION/CONVERSATION/MESSAGE 全集，拒绝不可见对象，不调用模型。
 - 断开重连：前端重连时带 `afterSeq`（本 Run 最后连续处理的 `seq`，初始 0；按 runId + seq 去重，发现缺口重新拉取）；已结束运行重放后关闭；等待审批期间保持心跳，超时由 Run/审批 TTL 控制。
 
 ---
+
+### 3.3 摘要进度与回放
+
+沿用十种 Run 事件。`status.progress` 按 toolCallId 发送累计值，例：`{"toolCallId":42,"phase":"MAP","readCount":1500,"processedCount":900,"totalCount":1500,"completedBatches":9,"totalBatches":15}`。用新 seq 替换旧值，重放不累加。批次按模型输入预算计算，与分页数独立。
+
+`tool_result.coverage` 返回范围、状态、读取数、完成数及已知总数。日期窗为带偏移的 `[fromInclusive,toExclusive)`；指定消息仅统计指定集合。`COMPLETE` 要求非空、全文分批和归并全部成功；`EMPTY` 总量为零；`PARTIAL` 明示原因及已处理范围。取消、超时、权限失效时以 Run 终态为准，已撤权内容不再回放。进度和 trace 不含整批正文、私有推理或完整表单。
 
 ## 4. 权限与可见性规则（接口层）
 
@@ -202,7 +222,7 @@ data: {"conversationId":4,"messageId":10086,"senderId":8,"sentAt":"2026-11-03T11
 - `ConversationSummary/Detail`、`Message`、`MessageContext` ↔ `chat_conversation/chat_conversation_member/chat_message/chat_message_mention`；`hasMention` 由近 30 条可见消息 mention 计算（A-08）。
 - `WorkbenchEventSummary/WorkbenchDetail` 不作为表存储，由 `wb_*` + 可读消息聚合计算；`EventEvidence/Question/QuestionReply/Task/PersonalTodo` 字段对应 `wb_event_evidence/wb_question_thread/wb_question_reply/wb_task/wb_personal_todo`。
 - `AgentSession/Message/RunDetail/TraceEvent` ↔ `agent_session/agent_message/agent_run/agent_trace_event/agent_tool_call/agent_tool_approval`；`AgentTraceEvent.seq` 对应 `agent_trace_event.seq`。
-- `Skill/ModelConfigView` ↔ `agent_skill/agent_model_config`；`Skill.allowedTools` 限制在 5 个 P0 Tool；`ModelConfigView` 永不包含 `apiKey` 明文。
+- `Skill/ModelConfigView` ↔ `agent_skill/agent_model_config`；`Skill.allowedTools` 限制在 6 个 P0 Tool；`ModelConfigView` 永不包含 `apiKey` 明文。
 - `AuditLogItem` ↔ `audit_log`（`detail` 为脱敏 JSON）；`targetType` 为 `USER/CONVERSATION/MESSAGE/QUESTION/TASK/SKILL/MODEL_CONFIG` 等类型，`targetId` 为**内部数字主键**（`BIGINT`，可空、多态不建外键），`targetCode` 为**业务编号/名称**（如 `U011`、`Q-101`、`MA000001`、`TASK-001`、`SK-1`、`default`；两者都无目标时可为空/空串）。
 
 ---
@@ -210,7 +230,7 @@ data: {"conversationId":4,"messageId":10086,"senderId":8,"sentAt":"2026-11-03T11
 ## 6. 契约维护
 
 - OpenAPI 是 HTTP 和事件字段的唯一来源。每个 operationId 唯一且稳定。按 [并行开发指南](parallel-development.md) 更新类型与测试。
-- 工作台路径、列表和详情使用 `event/question`；Agent 引用使用 `EVENT/QUESTION` 和数字 itemId，业务编号仅展示。普通聊天不反查工作台关系，答复关联看 WorkbenchReplyResult.question 和 Question.replies。独立问题不依赖父事件。
+- 工作台路径、列表和详情使用 `event/question`；Agent 输入引用使用 `EVENT/QUESTION/CONVERSATION/MESSAGE` 和数字 ID，输出另含 TASK，业务编号仅展示。普通聊天不反查工作台关系，答复关联看 WorkbenchReplyResult.question 和 Question.replies。独立问题不依赖父事件。
 - 审计筛选和写入共用 OpenAPI 的 AuditAction、AuditTarget，CI 与 core.api 同名枚举核对。QUESTION_RESOLVED 兼容样例。AGENT_RUN_FINISHED 通过 result 区分成功与失败。动作中文映射见 UI 设计。
 - P0 不提供重命名会话；skillId 可选，服务端校验启用状态和工具白名单。
 - **API-05**：登录失败错误提示/锁定阈值（技术方案建议 Redis 5 次/分钟）需在安全实现阶段固定；OpenAPI 已预留 429。

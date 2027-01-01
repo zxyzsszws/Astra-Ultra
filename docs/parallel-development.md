@@ -1,6 +1,27 @@
 # 四线并行开发指南
 
-适用于 M0 公共基线评审和后续迭代。进度与放行以 [验收门禁](acceptance-gates.md) 为准，分支与评审按 [协作流程](github-mcp-workflow.md)。本次基线交付接口、类型、数据库和检查工具。业务 Controller、JWT、审批执行、页面仍需各组实现。
+适用于 M0 公共基线评审和后续迭代。进度与放行以 [验收门禁](acceptance-gates.md) 为准，分支与评审按 [协作流程](github-mcp-workflow.md)。接续已有工作时先查 [交接摘要](acceptance-gates.md#9-基线核验记录)，下文的首次接入步骤仅适用于初始搭建。
+
+## Iter 3 分工与依赖（T19～T22）
+
+先合入 [OpenAPI 0.3](openapi.yaml) 与设计，再同步 `main`。第 8 步已启动，按下表对接生产端口、迁移与联调。下方首次接入及第一轮联调示例属于早期基线。
+
+| 编号 | 分支 | 交付与边界 | 依赖 |
+|---|---|---|---|
+| F1 | `dev/frontend` | 双栏外壳、路由、标签、Pinia/KeepAlive、恢复与撤权清理；管理员独立布局 | 公共契约 |
+| F2 | `dev/frontend` | 消息与工作台列表、快捷筛选、多目标定位及返回、会话隔离草稿 | F1、C2、W1 |
+| F3 | `dev/frontend` | 常驻 Agent、模板与选择器、运行恢复、引用卡、进度和 Skill 管理六工具 | F1、C2、W1/W2、A1/A2 |
+| F4 | `dev/frontend` | 事件与独立问题、四页签、就地答复、事件级消息、可编辑审批 | F1～3、W2、A1 |
+| C1 | `dev/core` | 稳定消息分页公开端口及快照验证 | 公共契约 |
+| C2 | `dev/core` | 消息/会话候选、原消息定位鉴权与上下文 | 公共契约 |
+| W1 | `dev/workbench` | 快捷筛选、匹配 ID、事件与问题候选、通用查询公开端口 | 公共契约 |
+| W2 | `dev/workbench` | 批量概览、详情聚合、问题/任务/来源定位及答复裁剪 | W1 |
+| A1 | `dev/agent` | 查询工具与注册、引用语义、用户互斥、审批编辑与恢复 | W1/W2、公共迁移 |
+| A2 | `dev/agent` | 稳定读取、分层摘要、预算、进度、停止与覆盖证明 | C1、A1、公共配置 |
+
+验收负责人在实施阶段另行交付 `astra-app` 配置与迁移、建库快照及公共测试协调，不占用十个功能任务。提供方先交付公开端口；消费者可并行写测试替身，真实依赖齐备前不得启用。`query_workbench` 枚举与 Handler 同批注册。默认 Agent 使用六工具，存量 Skill 不扩权。
+
+**公开端口约定**（Java 内部，保留原方法）：C1 提供 `visiblePage(actor, conversationId, fromInclusive, toExclusive, cursor, limit)`，返回 `items/nextCursor/hasMore`，末页游标为空。W1 提供 `queryWorkbench(actor, criteria)`，按类型、分类、快捷条件、关键词及分页返回授权事实与引用；W2 提供 `eventOverviews(actor, eventIds)`，按 OpenAPI `EventOverview` 裁剪。新增能力用独立端口或兼容扩展，不能破坏旧调用或给生产环境加绕过权限的默认实现。详见[技术方案 §4.5](technical-design.md)。
 
 ## 开始顺序
 
@@ -16,10 +37,10 @@ git merge origin/main
 
 | 分支 | 第一批交付 | 可以先替代的依赖 | 联调检查 |
 |---|---|---|---|
-| `dev/frontend` | 从 generated.d.ts 取 operations 与 components 类型，构造成功、空、403、409、断线样例 | 测试中用 satisfies 校验样例，按 operationId 替换 API 调用 | M1 登录/外壳/消息/通讯录 → M2 工作台及会话相关事项 → M3 弹窗及 Skill/模型配置 → M4 账号与审计 |
+| `dev/frontend` | 从 generated.d.ts 取 operations 与 components 类型，构造成功、空、403、409、断线样例 | 测试中用 satisfies 校验样例，按 operationId 替换 API 调用 | M1 登录/外壳/消息/通讯录 → M2 工作台及会话相关事项 → M3 常驻 Agent 及 Skill/模型配置 → M4 账号与审计 |
 | `dev/core` | 认证、当前用户、目录、会话权限与消息读写、审计六个公开接口；管理员账号与审计查询也归 core | 测试账号和消息取 seed | U008 登录、成员可读、非成员拒绝、重复发送、提交后通知、增量补拉 |
 | `dev/workbench` | 权限裁剪、计数与详情、会话相关问题、答复事务、待办；先给 Agent 读写端口测试数据 | 在 src/test 中替换 core.api，禁止查询对方表 | 同文不同问题不误绑、回滚无通知、独立问题和隐藏证据、待办归属 |
-| `dev/agent` | 会话、Run、事件回放、审批状态机、5 个工具；管理端 Skill 和模型接口 | Stub LLM 和 core.api、workbench.api 测试替身 | 断线恢复审批、双击只执行一次、过期不写、角色变更后二次校验 |
+| `dev/agent` | 会话、Run、事件回放、审批状态机、6 个工具；管理端 Skill 和模型接口 | Stub LLM 和 core.api、workbench.api 测试替身 | 断线恢复审批、双击只执行一次、过期不写、角色变更后二次校验 |
 
 ## 共用文件和变更
 

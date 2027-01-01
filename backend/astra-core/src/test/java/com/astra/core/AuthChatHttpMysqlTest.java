@@ -17,6 +17,7 @@ import io.jsonwebtoken.security.Keys;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.Date;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -145,6 +146,102 @@ class AuthChatHttpMysqlTest extends CoreMysqlTestBase {
         .andExpect(jsonPath("$.data.items[0].code").value("C004"))
         .andExpect(jsonPath("$.data.items[0].memberCount").value(3))
         .andExpect(jsonPath("$.data.items[0].hasMention").value(true));
+  }
+
+  @Test
+  void emptyDirectSummaryShowsTheOtherMemberToEachViewer() throws Exception {
+    direct(17, 2);
+    for (String account : new String[]{"U008", "U002"}) {
+      String name = account.equals("U008") ? "李敏" : "张涛";
+      mvc.perform(get("/api/conversations").header("Authorization", "Bearer " + login(account))
+              .param("filter", "dm"))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.data.total").value(1))
+          .andExpect(jsonPath("$.data.items[0].id").value(17))
+          .andExpect(jsonPath("$.data.items[0].name").value(name))
+          .andExpect(jsonPath("$.data.items[0].lastMessage").value(org.hamcrest.Matchers.nullValue()))
+          .andExpect(jsonPath("$.data.items[0].hasMention").value(false));
+    }
+  }
+
+  @Test
+  void visibleNamesAreMatchedBeforePagingAndSharedWithMentionsAndContext() throws Exception {
+    direct(17, 2);
+    direct(18, 11);
+    var latest = conversations.selectById(18L);
+    latest.setLastMessageAt(conversations.selectById(17L).getCreatedAt().plusMinutes(1));
+    conversations.updateById(latest);
+    message(804, "MA000804", 18, 11, "联调", latest.getLastMessageAt(), null);
+    mention(804, 8);
+    String auth = "Bearer " + login("U008");
+    mvc.perform(get("/api/conversations").header("Authorization", auth)
+            .param("filter", "dm").param("pageSize", "1").param("page", "2"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.total").value(2))
+        .andExpect(jsonPath("$.data.items[0].name").value("李敏"));
+    mvc.perform(get("/api/conversations").header("Authorization", auth)
+            .param("q", " 李敏 ").param("pageSize", "1"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.total").value(1))
+        .andExpect(jsonPath("$.data.items[0].name").value("李敏"));
+    for (String q : new String[]{"黄博", "C018", "联调"}) {
+      mvc.perform(get("/api/conversations").header("Authorization", auth)
+              .param("filter", "at").param("q", q))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.data.total").value(1))
+          .andExpect(jsonPath("$.data.items[0].name").value("黄博"))
+          .andExpect(jsonPath("$.data.items[0].hasMention").value(true));
+    }
+    mvc.perform(get("/api/messages/804").header("Authorization", auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.conversation.name").value("黄博"));
+    for (String path : new String[]{"/api/conversations", "/api/directory/groups"}) {
+      mvc.perform(get(path).header("Authorization", auth).param("filter", "group"))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.data.total").value(1))
+          .andExpect(jsonPath("$.data.items[0].name").value("传输维护协同群"));
+    }
+    String outsider = "Bearer " + login("U020");
+    mvc.perform(get("/api/conversations").header("Authorization", outsider).param("q", "黄博"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.total").value(0));
+    mvc.perform(get("/api/messages/804").header("Authorization", outsider))
+        .andExpect(status().isNotFound());
+  }
+
+  @Test
+  void unavailablePeersDoNotExposeNamesOrRemoveHistory() throws Exception {
+    direct(17, 19);
+    direct(18, 21);
+    direct(19, 2);
+    member(19, 19);
+    conversation(20, "C020", "DIRECT", "旧名称", "8:11");
+    member(20, 8);
+    message(804, "MA000804", 17, 8, "历史", LocalDateTime.of(2026, 11, 4, 8, 0), null);
+    String auth = "Bearer " + login("U008");
+    mvc.perform(get("/api/conversations").header("Authorization", auth).param("filter", "dm"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.total").value(4))
+        .andExpect(jsonPath("$.data.items[*].name").value(org.hamcrest.Matchers.contains("", "", "", "")));
+    for (String q : new String[]{"吴斌", "系统管理员", "李敏", "旧名称", "张涛"}) {
+      mvc.perform(get("/api/conversations").header("Authorization", auth)
+              .param("filter", "dm").param("q", q))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.data.total").value(0));
+    }
+    mvc.perform(get("/api/messages/804").header("Authorization", auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.conversation.name").value(""))
+        .andExpect(jsonPath("$.data.anchor.id").value(804));
+    mvc.perform(get("/api/conversations").header("Authorization", "Bearer " + jwtTokens.issue(19).token()))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("AUTH_ACCOUNT_DISABLED"));
+  }
+
+  private void direct(long id, long peer) {
+    conversation(id, "C0" + id, "DIRECT", "", Math.min(8, peer) + ":" + Math.max(8, peer));
+    member(id, 8);
+    member(id, peer);
   }
 
   @Test

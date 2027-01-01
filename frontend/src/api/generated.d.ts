@@ -131,7 +131,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 我的会话列表（含筛选/搜索） */
+        /** 我的会话列表（含筛选/搜索；会话候选按名称或编号查找） */
         get: operations["listConversations"];
         put?: never;
         post?: never;
@@ -196,6 +196,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/messages/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按消息编号或正文搜索可见消息，可限定所属会话
+         * @description 未提供关键词时按发送时间及 ID 倒序列出最近可见消息。权限过滤先于计数、摘要和分页。
+         */
+        get: operations["listMessageCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/messages/{messageId}": {
         parameters: {
             query?: never;
@@ -245,6 +265,46 @@ export interface paths {
          * @description 先校验会话成员身份，再按可见来源或答复消息关联问题，去重后按问题 id 降序。不得返回不可见问题或其他会话的答复 id。
          */
         get: operations["listConversationQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按事件编号、标题、进展或问题编号、文本搜索候选
+         * @description 问题逐条返回，覆盖事件内的问题；父事件不可见时省略 eventId。
+         */
+        get: operations["listWorkbenchCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/events/overviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 批量读取当前可见的事件概览卡
+         * @description 按输入顺序返回可见项。不存在与无权访问均省略；不以旧卡片补齐。所有计数均在权限裁剪后计算。
+         */
+        get: operations["listEventOverviews"];
         put?: never;
         post?: never;
         delete?: never;
@@ -370,8 +430,28 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 创建一次 Agent 运行（异步执行；随后订阅 SSE） */
+        /**
+         * 创建一次 Agent 运行（异步执行；随后订阅 SSE）
+         * @description 同一用户跨窗口、跨会话最多一个运行中或待审批的 Run；冲突返回 409 AGENT_RUN_ACTIVE。
+         */
         post: operations["createAgentRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/runs/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 恢复本人唯一活跃运行，含待审批；没有时 data 为 null */
+        get: operations["getActiveAgentRun"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -432,6 +512,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/approvals/{approvalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 仅本人获取未过期的待审批表单；读取时复核权限，响应禁止缓存 */
+        get: operations["getPendingApproval"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/approvals/{approvalId}/confirm": {
         parameters: {
             query?: never;
@@ -441,7 +538,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 用户确认执行写入 Tool（仅 Run 所属用户；幂等） */
+        /**
+         * 用户确认执行写入 Tool（仅 Run 所属用户；幂等）
+         * @description 有请求体时按持久化工具类型校验完整最终参数。无请求体仅确认完整原提案。校验失败保持待审批，不延长有效期；不同参数重复提交返回 409。
+         */
         post: operations["confirmApproval"];
         delete?: never;
         options?: never;
@@ -675,7 +775,7 @@ export interface components {
         /** @enum {string} */
         AgentContextRefType: "EVENT" | "QUESTION" | "CONVERSATION" | "MESSAGE";
         /** @enum {string} */
-        ToolName: "analyze_event" | "summarize_conversation" | "draft_reply" | "create_question" | "create_task";
+        ToolName: "query_workbench" | "analyze_event" | "summarize_conversation" | "draft_reply" | "create_question" | "create_task";
         LoginRequest: {
             account: string;
             /** Format: password */
@@ -754,6 +854,8 @@ export interface components {
             lastMessage: components["schemas"]["MessageBrief"] | (never | null);
             /** @description 当前用户在该会话近 30 条可见消息内是否被 @ */
             hasMention: boolean;
+            /** @description Iter 3 返回当前用户是否可向本会话发送；缺省不得推定可写，发送时仍须复核 */
+            canSend?: boolean;
         };
         ConversationDetail: {
             /** Format: int64 */
@@ -763,6 +865,8 @@ export interface components {
             name: string;
             members: components["schemas"]["UserSummary"][];
             visibleMessageCount: number;
+            /** @description Iter 3 返回当前可写性，供默认回复目标及切换提示使用 */
+            canSend?: boolean;
         };
         ConversationPage: {
             items: components["schemas"]["ConversationSummary"][];
@@ -848,9 +952,56 @@ export interface components {
             /** Format: int64 */
             eventId: number | null;
         };
+        CandidateResponse: components["schemas"]["ApiResponseBase"] & {
+            data: {
+                page: number;
+                pageSize: number;
+                /** Format: int64 */
+                total: number;
+                items: {
+                    /** @enum {string} */
+                    type: "EVENT" | "QUESTION" | "MESSAGE";
+                    /** Format: int64 */
+                    id: number;
+                    code: string;
+                    label: string;
+                    /** Format: int64 */
+                    eventId?: number;
+                    /** Format: int64 */
+                    conversationId?: number;
+                    conversationName?: string;
+                    senderName?: string;
+                    /** Format: date-time */
+                    sentAt?: string;
+                }[];
+            };
+        };
+        EventOverview: {
+            /** Format: int64 */
+            eventId: number;
+            code: string;
+            title: string;
+            /** @description 可见主来源会话，无法确定则省略 */
+            conversationName?: string;
+            ownerName: string;
+            progressSummary: string;
+            nextStep: string;
+            /** Format: date-time */
+            updatedAt: string;
+            questionCount: number;
+            replyCount: number;
+            taskCount: number;
+            completedTaskCount: number;
+            /** @description 当前本人待回应的问题，顺序与详情一致 */
+            awaitingReply: {
+                /** Format: int64 */
+                id: number;
+                title: string;
+            }[];
+        };
         /** @enum {string} */
         WorkbenchItemType: "event" | "question";
-        /** @description 可见性及 q 过滤后、分类和分页前计数。all = mine + other，pending 是全部可见匹配项中 pending=true 的项数。 */
+        /** @description 可见性、q 及 quickFilter 过滤后、分类和分页前按列表行计数。all = mine + other，pending 是全部匹配行中 pending=true 的行数。 */
         WorkbenchCounts: {
             mine: number;
             other: number;
@@ -878,6 +1029,10 @@ export interface components {
             evidenceTime: string | null;
             /** @description 与我相关（问题提问/处理人=我或任务负责人=我） */
             related: boolean;
+            /** @description awaitingReply 时必返全部匹配且可见的问题 ID，按详情顺序；独立问题返回自身 ID */
+            matchedQuestionIds?: number[];
+            /** @description myTasks 时必返全部匹配且可见的未完成任务 ID，按详情顺序 */
+            matchedTaskIds?: number[];
         };
         WorkbenchEventPage: {
             counts: components["schemas"]["WorkbenchCounts"];
@@ -933,6 +1088,7 @@ export interface components {
             kind: string;
             topic: string;
             sourceMessageIds: number[];
+            /** @description 全部可见答复，按 createdAt、id 升序；隐藏答复不返回摘要或计数 */
             replies: components["schemas"]["QuestionReply"][];
             /** Format: date-time */
             resolvedAt?: string | null;
@@ -992,6 +1148,11 @@ export interface components {
             code: string;
             title: string;
             state?: string;
+            /**
+             * Format: date-time
+             * @description Iter 3 事件详情返回最近可见更新时间，与 EventOverview 一致
+             */
+            updatedAt?: string;
             pendingTags: string[];
             /** @description 进展、问题、答复、任务及证据引用的全部可见消息，按 id 去重，供编号展示与原文定位 */
             sources: components["schemas"]["SourceMessageRef"][];
@@ -1093,6 +1254,8 @@ export interface components {
             readOnly: boolean;
             argumentsSummary: string;
             resultSummary: string;
+            /** @description 已批准时提供修改过的字段名，argumentsSummary 展示最终脱敏摘要 */
+            changedFields?: string[];
             /** Format: int64 */
             approvalId: number | null;
             /** Format: date-time */
@@ -1148,6 +1311,20 @@ export interface components {
         StatusPayload: {
             status: string;
             message?: string;
+            progress?: components["schemas"]["SummaryProgress"];
+        };
+        SummaryProgress: {
+            /** Format: int64 */
+            toolCallId: number;
+            /** @enum {string} */
+            phase: "READ" | "MAP" | "REDUCE" | "FINAL";
+            readCount: number;
+            /** @description 全文已成功分批处理的去重消息数 */
+            processedCount: number;
+            /** @description 已知准确总数后提供 */
+            totalCount?: number;
+            completedBatches?: number;
+            totalBatches?: number;
         };
         StatusEvent: {
             /** Format: int64 */
@@ -1211,6 +1388,23 @@ export interface components {
             status: components["schemas"]["ToolCallStatus"];
             resultSummary: string;
             refs?: components["schemas"]["ToolReference"][];
+            coverage?: components["schemas"]["SummaryCoverage"];
+        };
+        SummaryCoverage: {
+            /** @enum {string} */
+            scope: "DATE_RANGE" | "SELECTED" | "ALL";
+            /** Format: date-time */
+            fromInclusive?: string;
+            /** Format: date-time */
+            toExclusive?: string;
+            /** @enum {string} */
+            state: "COMPLETE" | "PARTIAL" | "EMPTY";
+            readCount: number;
+            processedCount: number;
+            /** @description 完整或空范围时必返，未知总量不得猜测 */
+            totalCount?: number;
+            /** @description 部分覆盖时给出安全原因 */
+            reason?: string;
         };
         ToolResultEvent: {
             /** Format: int64 */
@@ -1321,10 +1515,14 @@ export interface components {
             contextRefs?: components["schemas"]["AgentContextRef"][];
         };
         CreateAgentRunRequest: {
-            /** @description 可包含 @this 文本；上下文以 contextRefs 为准 */
+            /** @description 正文中的编号不授予对象访问权 */
             content: string;
+            /** @description 省略继承、空数组清除、非空全量替换。新版总是显式传入；按 type 和 id 去重并重新鉴权。 */
             contextRefs?: components["schemas"]["AgentContextRef"][];
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description 省略或 null 走通用六工具；指定时仅限该启用 Skill 的白名单
+             */
             skillId?: number | null;
         };
         RunCreated: {
@@ -1334,6 +1532,56 @@ export interface components {
             userMessageId: number;
             /** Format: int64 */
             sessionId: number;
+        };
+        ApprovalSources: number[];
+        PendingApproval: {
+            /** Format: int64 */
+            approvalId: number;
+            /** Format: int64 */
+            toolCallId: number;
+            /** @enum {string} */
+            toolName: "create_question" | "create_task";
+            /** Format: date-time */
+            expiresAt: string;
+            missingFields: ("title" | "questionText" | "text" | "eventId" | "sourceMessageIds")[];
+            /** @description 按工具仅返回已知且有权查看的对应字段；缺失的必填值由本人补齐 */
+            proposed: {
+                /** Format: int64 */
+                eventId?: number | null;
+                title?: string;
+                questionText?: string;
+                /** Format: int64 */
+                assigneeId?: number | null;
+                text?: string;
+                /** Format: int64 */
+                ownerId?: number | null;
+                /** Format: date */
+                dueText?: string | null;
+                sourceMessageIds?: components["schemas"]["ApprovalSources"];
+            };
+        };
+        ConfirmApprovalRequest: {
+            /** @description 按审批单原工具匹配唯一分支；禁止传递操作类型或执行身份 */
+            arguments: components["schemas"]["ApprovedQuestion"] | components["schemas"]["ApprovedTask"];
+        };
+        ApprovedQuestion: {
+            title: string;
+            questionText: string;
+            /** Format: int64 */
+            eventId?: number | null;
+            /** Format: int64 */
+            assigneeId?: number | null;
+            sourceMessageIds: components["schemas"]["ApprovalSources"];
+        };
+        ApprovedTask: {
+            /** Format: int64 */
+            eventId: number;
+            text: string;
+            /** Format: int64 */
+            ownerId?: number | null;
+            /** Format: date */
+            dueText?: string | null;
+            sourceMessageIds: components["schemas"]["ApprovalSources"];
         };
         ApprovalResult: {
             /** Format: int64 */
@@ -1347,6 +1595,7 @@ export interface components {
             /** Format: date-time */
             expiresAt: string;
             message?: string;
+            changedFields?: string[];
         };
         RejectApprovalRequest: {
             note?: string;
@@ -1919,6 +2168,36 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    listMessageCandidates: {
+        parameters: {
+            query?: {
+                /** @description 人员查姓名/部门/岗位/角色/账号，群聊和会话查名称/编号/最近可见消息摘要，工作台查事件编号/标题/进展/问题编号与文本/任务编号与文本/相关人姓名/可见消息编号与摘要，审计查动作/摘要/请求号/目标。 */
+                q?: components["parameters"]["q"];
+                conversationId?: number;
+                page?: components["parameters"]["page"];
+                pageSize?: components["parameters"]["pageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 消息候选分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getMessageContext: {
         parameters: {
             query?: {
@@ -2001,10 +2280,68 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listWorkbenchCandidates: {
+        parameters: {
+            query: {
+                type: "EVENT" | "QUESTION";
+                /** @description 人员查姓名/部门/岗位/角色/账号，群聊和会话查名称/编号/最近可见消息摘要，工作台查事件编号/标题/进展/问题编号与文本/任务编号与文本/相关人姓名/可见消息编号与摘要，审计查动作/摘要/请求号/目标。 */
+                q?: components["parameters"]["q"];
+                page?: components["parameters"]["page"];
+                pageSize?: components["parameters"]["pageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 工作台候选分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidateResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listEventOverviews: {
+        parameters: {
+            query: {
+                eventIds: number[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 最新事件概览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponseBase"] & {
+                        data: components["schemas"]["EventOverview"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     listWorkbenchEvents: {
         parameters: {
             query?: {
                 filter?: "mine" | "other" | "all";
+                /** @description 与分类及关键词取交集。待我回复或我的未完成任务；省略则不限制。 */
+                quickFilter?: "awaitingReply" | "myTasks";
                 /** @description 人员查姓名/部门/岗位/角色/账号，群聊和会话查名称/编号/最近可见消息摘要，工作台查事件编号/标题/进展/问题编号与文本/任务编号与文本/相关人姓名/可见消息编号与摘要，审计查动作/摘要/请求号/目标。 */
                 q?: components["parameters"]["q"];
                 page?: components["parameters"]["page"];
@@ -2027,6 +2364,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -2296,6 +2634,30 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
         };
     };
+    getActiveAgentRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前活跃运行及所属会话 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponseBase"] & {
+                        data: components["schemas"]["AgentRunSummary"] | (never | null);
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     getAgentRun: {
         parameters: {
             query?: never;
@@ -2378,7 +2740,7 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
-    confirmApproval: {
+    getPendingApproval: {
         parameters: {
             query?: never;
             header?: never;
@@ -2388,6 +2750,38 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description 可编辑提案，缺少的必填参数由用户补齐 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponseBase"] & {
+                        data: components["schemas"]["PendingApproval"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    confirmApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approvalId: components["parameters"]["approvalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ConfirmApprovalRequest"];
+            };
+        };
         responses: {
             /** @description 审批结果 */
             200: {
@@ -2400,6 +2794,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

@@ -1,0 +1,77 @@
+[
+  {
+    "label": "A7 active-admin count",
+    "status": 200,
+    "code": "OK"
+  },
+  {
+    "label": "A7 direct self-demote",
+    "status": 409,
+    "code": "CONFLICT"
+  },
+  {
+    "label": "A5 old token after promotion",
+    "status": 200,
+    "code": "OK"
+  },
+  {
+    "label": "A5 old token after demotion",
+    "status": 403,
+    "code": "FORBIDDEN"
+  },
+  {
+    "label": "A9 business user GET users",
+    "status": 403,
+    "code": "FORBIDDEN"
+  },
+  {
+    "label": "A9 business user GET audit",
+    "status": 403,
+    "code": "FORBIDDEN"
+  },
+  {
+    "label": "A9 business user PATCH target",
+    "status": 403,
+    "code": "FORBIDDEN"
+  },
+  {
+    "label": "A1 list first page",
+    "status": 200,
+    "code": "OK"
+  },
+  {
+    "label": "A2 q page 1",
+    "status": 200,
+    "code": "OK"
+  },
+  {
+    "label": "A2 q page 2",
+    "status": 200,
+    "code": "OK"
+  },
+  {
+    "label": "A2 q+status",
+    "status": 200,
+    "code": "OK"
+  },
+  {
+    "label": "A6 builtin disable",
+    "status": 409,
+    "code": "CONFLICT"
+  },
+  {
+    "label": "A6 current account disable",
+    "status": 409,
+    "code": "CONFLICT"
+  },
+  {
+    "label": "A8 second admin self-demote",
+    "status": 200,
+    "code": "OK"
+  },
+  {
+    "label": "A8 restore second admin",
+    "status": 200,
+    "code": "OK"
+  }
+]

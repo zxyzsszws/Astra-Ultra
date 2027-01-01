@@ -1,15 +1,15 @@
 {
   "$meta": {
     "name": "Astra Design Tokens",
-    "version": "1.0.0",
-    "status": "draft-for-review",
-    "date": "2026-12-27",
-    "basis": "fusion.css / fusion-work.css / assistant.css（冻结原型，仅作参考）",
+    "version": "1.1.0",
+    "status": "iter-3-approved",
+    "date": "2027-01-01",
+    "basis": "P0 设计基线；双栏改版视觉参考见 docs/prototype-inventory.md",
     "companion": "docs/ui-design.md",
     "units": "px",
     "rules": [
       "所有颜色、字体、间距、圆角、阴影优先引用本文件 token，不在页面中写裸值",
-      "标注 source=prototype 的取值来自原型 CSS；source=new 为正式版新增并需评审",
+      "source=prototype 仅记录历史来源，不从双栏静态稿提取取值；source=new 为正式版新增并需评审",
       "业务状态到标签 tone 的映射见 statusMap，前端不得自行发明状态色"
     ]
   },
@@ -340,6 +340,11 @@
     "nav": 60
   },
 
+  "workspace": {
+    "agentWidth": "42%",
+    "businessWidth": "58%",
+    "note": "默认及恢复比例。双栏起点使用 breakpoint.compact；更窄切换单栏。"
+  },
   "breakpoint": {
     "mobile": 520,
     "narrow": 768,
@@ -348,7 +353,7 @@
     "desktop": 1280,
     "wide": 1440,
     "designBase": 1440,
-    "note": "1440×900 为 Figma 设计基准；≥1024 为 P0 验收重点；更窄按 §2.4.6 降级"
+    "note": "1440×900 为设计基准；≥1024 双栏，更窄单栏切换，见 UI 规范 Iter 3"
   },
 
   "tone": {
@@ -413,6 +418,12 @@
   },
 
   "dataLimits": {
+    "businessTabMax": 10,
+    "agentContextMax": 20,
+    "approvalSourcesMax": 20,
+    "questionTitleMaxLength": 60,
+    "questionTextMaxLength": 500,
+    "taskTextMaxLength": 500,
     "workbenchPageSize": 6,
     "messagePageSize": 30,
     "sourceContextBefore": 6,
