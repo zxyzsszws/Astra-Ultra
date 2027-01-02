@@ -296,6 +296,59 @@
 .board .focus{border-color:#185ac2;box-shadow:0 0 0 2px #185ac218}.board .caret{display:inline-block;vertical-align:middle;height:20px;border-left:1px solid #202832}.board .vgrid{height:100%;display:grid;grid-template-columns:1fr 1fr;gap:26px;padding:52px;background:#f2f4f8;align-content:center}.board .vgrid article,.board .pad{border:1px solid #dbe0e7;border-radius:14px;background:white;padding:24px;min-width:0}.board .vgrid article h3,.board .pad h3{margin-bottom:14px}.board .vgrid .composer,.board .sample .composer{position:static}.board .sample{width:828px;margin:0 auto;padding-top:50px}.board .sample>h3{margin:0 0 15px}.board .sample .hr{margin:40px 0}
 .board .stack>*+*{margin-top:14px}.board .listline{display:flex;align-items:center;gap:14px;padding:15px 0;border-bottom:1px solid #e3e7eb}.board .listline small{display:block}.board .invalid{color:#a8342a;background:#fcecea}.board .disabled{background:#f5f6f8;color:#707a88}.board .choice{display:flex;align-items:center;gap:10px;padding:10px;border-radius:9px}.board .selected{background:#ebf2ff;color:#185ac2;font-weight:600}.board .groups{display:grid;grid-template-columns:196px 1fr;height:840px}.board .groups aside{border-right:1px solid #dbe0e7;padding:24px 14px}.board .groups main{padding:24px}.board .split{display:grid;grid-template-columns:1fr 1fr;gap:18px}.board .quote{border-left:3px solid #c0d1ec;padding:6px 12px;background:#f7f9fc;color:#536071;font-size:14px}
 .board .manage{height:100%;display:grid;grid-template-columns:212px 1fr;background:#f2f4f8;gap:12px;padding:18px;font-size:14px;color:#182132}.manage aside{padding:12px}.manage aside .choice{font-size:13px;height:38px}.manage aside svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.manage .pad{padding:16px 18px}.manage main>header{padding:14px 18px 0}.manage h2{font-size:19px}.manage .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.manage .stats b{display:block;font-size:20px}.manage small{font-size:13px}.board table{border-collapse:collapse;width:100%;font-size:14px}.board td,.board th{text-align:left;padding:15px 9px;border-bottom:1px solid #e3e7eb}.board th{color:#606c7c;background:#fafbfd;font-weight:500}.board .actions{display:flex;align-items:center;justify-content:end;gap:20px;margin-top:20px}.board .manage .input{height:42px}.board .adminform{max-width:760px}.board .slim{font-size:14px}.board .box h3{margin-bottom:10px}
+
+/* 14A · 仅中间的过程记录滚动，回答保持可读 */
+#v14a .left{display:flex;flex-direction:column;min-height:0}
+#v14a .reading{width:min(828px,100% - 44px);margin:0 auto;padding:18px 0 22px;overflow-y:auto;min-height:0;flex:1}
+#v14a .composer,#v19 .composer{position:static;flex:none}
+#v14a .composer{width:min(828px,100% - 44px);margin:0 auto}
+#v14a .account,#v19 .account{position:static;flex:none;margin:17px 24px 20px}
+#v14a .ask{margin-bottom:22px}
+#v14a .journal{font-size:14px;color:#606c7c}
+#v14a .journal .fold{width:fit-content;min-height:28px}
+#v14a .journal .fold small{font-size:13px;margin-left:4px;color:#667384}
+#v14a .journal ol{list-style:none;margin:10px 1px 0 7px;padding:0 16px 0 19px;border-left:2px solid #e3e7eb;max-height:224px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#bac4cf transparent}
+#v14a .journal li{display:flex;gap:16px;align-items:baseline;line-height:22px;padding:5px 0}
+#v14a .journal time{font-size:12px;letter-spacing:.02em;color:#687587;font-variant-numeric:tabular-nums}
+#v14a .result{margin-top:24px;line-height:1.8;background:transparent}
+#v14a .result p+p{margin-top:10px}
+#v14a .result .hist,#v19 .hist{display:flex;gap:16px;align-items:center;margin-top:14px;flex-wrap:wrap}
+/* 19 · 侧栏位于 Agent 内部 */
+#v19 .left{display:flex;min-width:0;min-height:0}
+#v19 .sessions{width:232px;flex:none;background:#f7f8fa;border-right:1px solid #e3e8ef;padding:0 12px;overflow-y:auto}
+#v19 .sessionHead{height:64px;padding:0 6px;font-size:15px}
+#v19 .find{display:flex;align-items:center;gap:8px;background:white;border:1px solid #dce2e9;border-radius:8px;color:#657181;font-size:13px;padding:0 10px;height:34px;margin-bottom:16px}
+#v19 .sessionRow{display:flex;align-items:center;font-size:14px;border-radius:9px;margin:3px 0;padding:10px 9px 9px 11px;gap:5px}
+#v19 .sessionRow .sessionText{flex:1;min-width:0;line-height:1.5}
+#v19 .sessionRow .sessionName{display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#v19 .sessionRow small{display:block;font-size:12px;margin-top:3px;color:#667281;font-weight:400}
+#v19 .sessionRow.current{background:#e1ecfd;color:#174ea6;font-weight:600}
+#v19 .sessionRow.current small{color:#45618a}
+#v19 .sessionRow .remove{color:#667281;width:26px;height:26px;display:grid;place-items:center}
+#v19 .thread{flex:1;min-width:0;display:flex;flex-direction:column}
+#v19 .head{padding:0 18px;gap:8px;flex:none;font-size:15px;white-space:nowrap}
+#v19 .head b{margin-left:0}
+#v19 .sessionTitle{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#v19 .chat{flex:1;min-height:0;overflow:auto;padding:18px;line-height:1.72;font-size:15px}
+#v19 .ask{margin-bottom:22px;padding:11px 15px}
+#v19 .chat p{margin-top:10px}
+#v19 .composer{margin:0 16px;padding:15px 16px 12px}
+#v19 .account{margin-left:18px;font-size:14px}
+/* 24 · 左右三行字段对齐 */
+#v24 .manage main{min-width:0}
+#v24 .settings{padding:24px 26px 18px;max-width:1120px}
+#v24 .configGrid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:32px}
+#v24 .params{border-left:1px solid #e3e8ef;padding-left:32px}
+#v24 .configGrid h3{font-size:16px;line-height:28px;margin:0;display:flex;align-items:center;gap:8px}
+#v24 .connect{border-radius:14px;background:#eef1f6;color:#4f5b6e;font-size:12px;line-height:26px;padding:0 10px;margin-left:auto;font-weight:400}
+#v24 .configItem{margin-top:22px;display:block;font-size:14px}
+#v24 .configItem .input{display:flex;align-items:center;gap:10px;margin:7px 0 5px;min-width:0;justify-content:space-between}
+#v24 .configItem small,#v24 .saveRow small{color:#606c7c;font-size:13px;display:block}
+#v24 .key .input{background:#f8fafc}
+#v24 .saveRow{margin-top:26px;padding-top:18px;border-top:1px solid #e3e8ef;flex-wrap:wrap;gap:14px}
+#v24 .saveRow .actions{margin:0 0 0 auto;gap:12px;flex-wrap:wrap}
+#v24 .saveRow .btn{font-size:14px;height:38px;border-radius:8px;justify-content:center}
+#v24 .saveRow .test{background:white;color:#202832;border:1px solid #cfd7e3}
 #v20 .vgrid{padding-block:24px;gap:18px}#v20 .input{padding:8px 12px;margin:5px 0 9px}
 </style>
 
@@ -342,6 +395,35 @@
 <div class="board"><div class="sample ev"><div class="fold opened"><svg><use href="#ev-next"></use></svg>执行过程</div><div class="process">查询了 7 件跟进中的事件。<br>核对负责人和期限，按截止时间选出最早的两件。</div><div class="hr"></div><div class="hist"><small>回答于 14:35</small><div class="fold opened"><svg><use href="#ev-next"></use></svg>查看来源（2）</div><div class="source"><span class="">设备保障群 · 许澄 · 14:33</span><span class="">值班交接 · 夜班交接记录核对</span></div></div><div class="hr"></div><div class="ask">今天还有哪些任务需要我在 14:00 前完成？</div><p class="answer">在这 7 件跟进事项里，没有需要你在今天 14:00 前完成的未结任务。</p><div class="hr"></div><div><p class="muted">暂时无法加载事件概览。 <span class="blue">重新加载</span></p></div></div></div>
 <footer>Astra Ultra　·　#69　/　2027.01.02　/　静态取景，示例数据</footer></section>
 
+<section class="sheet" id="v14a"><h2>14A　Agent · 长执行过程　<span class="tag warm">待复核</span></h2><p>运行时展开，结束后收成一行。图示重新展开，滚动记录区即可查看全部 12 条记录。</p>
+<div class="board"><div class="frame wide"><div class="left">
+<div class="r head"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3z M9 4v16"></path></svg><b>Astra</b><span class="muted">/</span>值班交接<span class="end"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5H4v15h15v-8 M10 14l1-4 8-8 3 3-8 8z"></path></svg>　新对话</span></div>
+<div class="reading ev"><div class="ask">总结今天的交接消息。还有哪些事需要我跟进？</div>
+<div class="journal">
+<div class="fold opened"><svg width="15" height="15"><use href="#ev-next"></use></svg><span>执行过程</span><small>12 条记录 · 12 秒</small></div>
+<ol tabindex="0" aria-label="执行记录">
+<li><time>14:35:02</time><span>已收到提问，查询今天的交接情况。</span></li>
+<li><time>14:35:03</time><span>开始读取「值班交接」今天的消息。</span></li>
+<li><time>14:35:04</time><span>已读取 480 条可见消息，分 6 批整理。</span></li>
+<li><time>14:35:05</time><span>已整理第 1 批，累计处理 80 / 480 条消息。</span></li>
+<li><time>14:35:06</time><span>已整理第 2 批，累计处理 160 / 480 条消息。</span></li>
+<li><time>14:35:07</time><span>已整理第 3 批，累计处理 240 / 480 条消息。</span></li>
+<li><time>14:35:08</time><span>已整理第 4 批，累计处理 320 / 480 条消息。</span></li>
+<li><time>14:35:09</time><span>已整理第 5 批，累计处理 400 / 480 条消息。</span></li>
+<li><time>14:35:10</time><span>已整理第 6 批，累计处理 480 / 480 条消息。</span></li>
+<li><time>14:35:11</time><span>已汇总 6 批结果，覆盖全部 480 条消息。</span></li>
+<li><time>14:35:12</time><span>已查询工作台，找到 2 件仍需跟进的事项。</span></li>
+<li><time>14:35:14</time><span>已生成交接摘要。</span></li>
+</ol></div>
+<div class="result">
+<p>今天的交接里，还有两件事需要你跟进。</p>
+<p><b>15:00 前，更换三号线接线盒。</b> 备件编号已核对，更换后请罗青复测。</p>
+<p><b>16:00 前，核对两份巡检记录。</b> 确认后发给夜班同事。</p>
+<div class="hist"><small>回答于 14:35</small><div class="fold"><svg width="15" height="15"><use href="#ev-next"></use></svg>查看来源（2）</div></div>
+</div></div>
+<div class="composer"><span class="muted">向 Agent 提问…</span><div class="r "><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6 M10 7l3-3a5 5 0 0 1 7 7l-3 3 M14 17l-3 3a5 5 0 0 1-7-7l3-3"></path></svg><b>＠</b><small>引用上下文</small><span class="end"><span class="circle"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"></path></svg></span></span></div></div><div class="r account"><span class="avatar ava0">许</span><b>许澄</b><small>运维人员</small><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"></path></svg></div></div></div></div>
+<footer>Astra Ultra　·　#69　/　2027.01.02　/　静态取景，示例数据　/　待用户确认后方可开发</footer></section>
+
 <section class="sheet" id="v15"><h2>15　登录 Astra　<span class="tag warm">待复核</span></h2><p>独立登录页。凭据错误、停用及过期反馈参见图 26。</p>
 <div class="board"><div style="display:grid;grid-template-columns:560px 1fr;height:100%"><div style="background:radial-gradient(circle at 15% 25%,#ffffff16,transparent 44%),linear-gradient(160deg,#0f2d6b,#1b63e0 62%,#2b70e8);padding:64px;display:flex;flex-direction:column;justify-content:center;color:white"><div class="r"><svg width="40" height="40" viewBox="0 0 40 40"><rect width="40" height="40" rx="10" fill="white"/><path d="M20 6 Q20 20 34 20 Q20 20 20 34 Q20 20 6 20 Q20 20 20 6" fill="#185ac2"/></svg><b style="font-size:32px">Astra</b></div><div class="gap"></div><h2>让事件、消息与 AI 在同一处协同</h2><div class="gap"></div><div style="color:#ffffffdd;line-height:2.5;font-size:14px">事件进展与协作，一屏掌握<br>会话、引用回复与 @ 提及<br>AI 助手只基于你可见的内容作答与执行</div></div><div style="place-self:center;width:400px"><h2>登录 Astra</h2><small>使用你的工作账号继续</small><div class="gap"></div><div class="slim">账号<div class="input"><span class="muted">请输入账号</span></div></div><div class="slim">密码<div class="input"><div class="r muted">请输入密码<svg class="end" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12Q12-3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></div></div></div><div class="gap"></div><div class="btn" style="width:100%;height:42px;justify-content:center">登录</div><div class="date">遇到登录问题，请联系系统管理员。</div></div></div></div>
 <footer>Astra Ultra　·　#69　/　2027.01.02　/　静态取景，示例数据　/　待用户确认后方可开发</footer></section>
@@ -361,8 +443,27 @@
 </div></div><div class="composer"><span class="muted">继续询问接线盒更换进展…</span><div class="r "><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6 M10 7l3-3a5 5 0 0 1 7 7l-3 3 M14 17l-3 3a5 5 0 0 1-7-7l3-3"></path></svg><b>＠</b><small>引用上下文</small><span class="end"><span class="circle"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"></path></svg></span></span></div></div><div class="r account"><span class="avatar ava0">许</span><b>许澄</b><small>运维人员</small><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"></path></svg></div></div><div class="right"><div class="tabs"><div class="tab "><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6z M7 9h10 M7 13h6"></path></svg>消息<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h8l-1 5 4 5H5l4-5zM12 13v8"></path></svg></div><div class="tab on"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z M9 11h6M9 15h6"></path></svg>工作台<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"></path></svg></div><div class="tab plus"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14 M12 5v14"></path></svg></div></div><div class="content"><h1>工作台</h1><div class="gap"></div><div class="field">搜索事件编号、标题、问题或消息…</div><div class="nav"><b>与我相关　3</b>其他可见　0　　全部　3</div><div class="r" style="margin:20px 0"><span class="tag ">待我回复</span><span class="muted">我的任务</span></div><div class="listline"><div><b>三号线接线盒更换</b><small>YS-1102 · 设备保障群 · 许澄 · 14:34<br>备件已核对。下一步：确认恢复时间。</small></div><span class="end blue">1 个待我回复</span></div><div class="listline"><div><b>专线复测安排</b><small>YS-1103 · 专线保障群 · 罗青 · 13:42<br>测试仪已就位。下一步：确认到场人员。</small></div><span class="end blue">2 个待我回复</span></div><div class="listline"><div><b>备件差异盘点</b><small>Q0010 · 独立问题 · 许澄 · 11:30<br>今天可以确认备件差异吗？下一步：回复盘点结果。</small></div><span class="end blue">待我回复</span></div><div class="actions muted">共 3 条　　上一页　1　下一页</div></div></div></div></div>
 <footer>Astra Ultra　·　#69　/　2027.01.02　/　静态取景，示例数据　/　待用户确认后方可开发</footer></section>
 
-<section class="sheet" id="v19"><h2>19　历史会话与独立问题　<span class="tag warm">待复核</span></h2><p>历史展开时可查找与删除。独立问题复用讨论，隐藏不可见父事件信息。</p>
-<div class="board"><div class="frame"><div class="left"><div class="r head"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3z M9 4v16"></path></svg><b>Astra</b><span class="muted">/</span>今日跟进<span class="end"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5H4v15h15v-8 M10 14l1-4 8-8 3 3-8 8z"></path></svg>　新对话</span></div><div class="chat ev"><h3>历史会话</h3><div class="gap"></div><div class="field">搜索会话</div><div class="listline"><div><b>今日跟进</b><small>今天 14:35</small></div><span class="end blue">×</span></div><div class="listline"><div><b>设备复测进度</b><small>昨天 16:20</small></div><span class="end blue">×</span></div><div class="listline"><div><b>夜班交接摘要</b><small>12 月 28 日</small></div><span class="end blue">×</span></div></div><div class="composer"><span class="muted">向 Agent 提问…</span><div class="r "><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6 M10 7l3-3a5 5 0 0 1 7 7l-3 3 M14 17l-3 3a5 5 0 0 1-7-7l3-3"></path></svg><b>＠</b><small>引用上下文</small><span class="end"><span class="circle"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"></path></svg></span></span></div></div><div class="r account"><span class="avatar ava0">许</span><b>许澄</b><small>运维人员</small><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"></path></svg></div></div><div class="right"><div class="tabs"><div class="tab "><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6z M7 9h10 M7 13h6"></path></svg>消息<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h8l-1 5 4 5H5l4-5zM12 13v8"></path></svg></div><div class="tab on"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z M9 11h6M9 15h6"></path></svg>备件差异盘点<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"></path></svg></div><div class="tab plus"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14 M12 5v14"></path></svg></div></div><div class="ev"><div class="main"><small>Q0010　·　仓储协作群</small><h1>备件差异盘点</h1><div class="gap"></div><div class="spread"><small>处理人：许澄（我）　0 条答复</small><span class="qstatus wait">待回复</span></div><div class="hr"></div><ol class="discussion"><li class="entry"><span class="marker"><svg><use href="#ev-issue"/></svg></span><div class="byline"><b>周宁</b> 在仓储协作群提问　<span class="permalink">11:30</span></div><p>今天可以确认备件差异吗？</p></li></ol><div class="replyline"><span class="soft">回复问题</span></div></div></div></div></div></div>
+<section class="sheet" id="v19"><h2>19　历史侧栏与独立问题　<span class="tag warm">待复核</span></h2><p>点左上角图标展开或收起历史侧栏。当前对话和输入保留，右侧问题不受影响。</p>
+<div class="board"><div class="frame"><div class="left">
+<aside class="sessions">
+<div class="r sessionHead"><span class="toggle"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3z M9 4v16"></path></svg></span><b>历史会话</b></div>
+<div class="find"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2.3 5.7 5.8 5.8"/></svg><span>搜索会话</span></div>
+<div class="sessionRow current"><span class="sessionText"><span class="sessionName">今日跟进</span><small>今天 14:35</small></span><span class="remove"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></span></div>
+<div class="sessionRow"><span class="sessionText"><span class="sessionName">备件差异盘点</span><small>今天 11:42</small></span><span class="remove"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></span></div>
+<div class="sessionRow"><span class="sessionText"><span class="sessionName">设备复测进度</span><small>昨天 16:20</small></span><span class="remove"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></span></div>
+<div class="sessionRow"><span class="sessionText"><span class="sessionName">仓储协作群摘要</span><small>昨天 10:10</small></span><span class="remove"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></span></div>
+<div class="sessionRow"><span class="sessionText"><span class="sessionName">夜班交接摘要</span><small>12 月 28 日</small></span><span class="remove"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></span></div>
+<div class="sessionRow"><span class="sessionText"><span class="sessionName">巡检记录核对</span><small>12 月 27 日</small></span><span class="remove"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></span></div>
+</aside>
+<div class="thread">
+<div class="r head"><b>Astra</b><span class="muted">/</span><span class="sessionTitle">今日跟进</span><span class="end"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5H4v15h15v-8 M10 14l1-4 8-8 3 3-8 8z"></path></svg>　新对话</span></div>
+<div class="chat ev"><div class="ask">三号线的整改进展怎么样了？</div>
+<div class="fold"><svg width="15" height="15"><use href="#ev-next"></use></svg>执行过程</div>
+<p>备件编号已经核对，可以开始更换。周宁还在等恢复时间。</p>
+<p>建议你在 <b>15:00 前</b>完成更换，交给罗青复测，等结果出来再回复周宁。</p>
+<div class="hist"><small>回答于 14:35</small><span class="fold"><svg width="15" height="15"><use href="#ev-next"></use></svg>查看来源（2）</span></div></div>
+<div class="composer"><span class="muted">向 Agent 提问…</span><div class="r "><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6 M10 7l3-3a5 5 0 0 1 7 7l-3 3 M14 17l-3 3a5 5 0 0 1-7-7l3-3"></path></svg><b>＠</b><small>引用上下文</small><span class="end"><span class="circle"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"></path></svg></span></span></div></div><div class="r account"><span class="avatar ava0">许</span><b>许澄</b><small>运维人员</small><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"></path></svg></div>
+</div></div><div class="right"><div class="tabs"><div class="tab "><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6z M7 9h10 M7 13h6"></path></svg>消息<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h8l-1 5 4 5H5l4-5zM12 13v8"></path></svg></div><div class="tab on"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z M9 11h6M9 15h6"></path></svg>备件差异盘点<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"></path></svg></div><div class="tab plus"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14 M12 5v14"></path></svg></div></div><div class="ev"><div class="main"><small>Q0010　·　仓储协作群</small><h1>备件差异盘点</h1><div class="gap"></div><div class="spread"><small>处理人：许澄（我）　0 条答复</small><span class="qstatus wait">待回复</span></div><div class="hr"></div><ol class="discussion"><li class="entry"><span class="marker"><svg><use href="#ev-issue"/></svg></span><div class="byline"><b>周宁</b> 在仓储协作群提问　<span class="permalink">11:30</span></div><p>今天可以确认备件差异吗？</p></li></ol><div class="replyline"><span class="soft">回复问题</span></div></div></div></div></div></div>
 <footer>Astra Ultra　·　#69　/　2027.01.02　/　静态取景，示例数据　/　待用户确认后方可开发</footer></section>
 
 <section class="sheet" id="v20"><h2>20　Agent · 引用与审批　<span class="tag warm">待复核</span></h2><p>左栏独立场景取景。审批操作和执行人固定，问题允许无事件；任务必须选择事件。</p>
@@ -381,8 +482,26 @@
 <div class="board"><div class="manage"><aside><h3>Astra　系统管理</h3><div class="gap"></div><div class="choice"><svg viewBox="0 0 24 24"><path d="M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 4q6 3 0 6m1 4q5 1 5 7"/></svg>用户与权限</div><div class="choice selected"><svg viewBox="0 0 24 24"><path d="M4 20V4h6a3 3 0 1 1 6 0h4v6a3 3 0 0 1 0 6v4H4Z"/></svg>Skill 管理</div><div class="choice"><svg viewBox="0 0 24 24"><path d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"/></svg>模型配置</div><div class="choice"><svg viewBox="0 0 24 24"><path d="M5 3H15L19 7V21H5ZM9 11H15M9 15H15"/></svg>审计日志</div><div class="hr"></div><small>管理员仅查看平台配置与脱敏审计信息，不读取业务消息正文，不能代发消息，也不进入工作台与业务会话。</small><div class="hr"></div>系统管理员　⌄</aside><main class="stack"><header class="r"><div><h2>Skill 管理</h2><small>管理预设与允许使用的工具。</small></div><span class="end"><span class="btn">新建 Skill</span></span></header><div class="pad"><div class="field">搜索 Skill 名称或说明</div><div class="gap"></div><table><tr><th>名称</th><th>说明</th><th>允许的工具</th><th>状态</th><th>更新时间</th><th>操作</th></tr><tr><td>交班摘要</td><td>归纳值班交接事项</td><td>消息摘要</td><td>启用中</td><td>12-31 14:30</td><td>编辑　停用</td></tr><tr><td>事件跟进</td><td>核对进展与待办</td><td>查询工作台、分析事件</td><td>启用中</td><td>12-30 11:20</td><td>编辑　停用</td></tr><tr><td>答复草拟</td><td>根据可见来源生成草稿</td><td>草拟回复</td><td>已停用</td><td>12-26 09:30</td><td>编辑　启用</td></tr></table></div></main></div></div>
 <footer>Astra Ultra　·　#69　/　2027.01.02　/　静态取景，示例数据　/　待用户确认后方可开发</footer></section>
 
-<section class="sheet" id="v24"><h2>24　模型配置　<span class="tag warm">待复核</span></h2><p>配置 OpenAI 兼容服务。密钥已脱敏，留空保留原值。</p>
-<div class="board"><div class="manage"><aside><h3>Astra　系统管理</h3><div class="gap"></div><div class="choice"><svg viewBox="0 0 24 24"><path d="M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 4q6 3 0 6m1 4q5 1 5 7"/></svg>用户与权限</div><div class="choice"><svg viewBox="0 0 24 24"><path d="M4 20V4h6a3 3 0 1 1 6 0h4v6a3 3 0 0 1 0 6v4H4Z"/></svg>Skill 管理</div><div class="choice selected"><svg viewBox="0 0 24 24"><path d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"/></svg>模型配置</div><div class="choice"><svg viewBox="0 0 24 24"><path d="M5 3H15L19 7V21H5ZM9 11H15M9 15H15"/></svg>审计日志</div><div class="hr"></div><small>管理员仅查看平台配置与脱敏审计信息，不读取业务消息正文，不能代发消息，也不进入工作台与业务会话。</small><div class="hr"></div>系统管理员　⌄</aside><main class="stack"><header class="r"><div><h2>模型配置</h2><small>配置 OpenAI 兼容服务。密钥已脱敏，留空保留原值。</small></div><span class="end"></span></header><div class="pad"><div class="adminform stack"><div class="slim">服务地址<div class="input">https://model.example.invalid/v1</div></div><div class="slim">模型名称<div class="input">示例模型</div></div><div class="slim">API Key　·　已配置<div class="input">••••••••</div></div><div class="split"><div class="slim">温度<div class="input">0.3</div></div><div class="slim">最大输出 Token<div class="input">2048</div></div></div><small>测试结果仅反映当前输入，保存后生效。</small><div class="actions">测试连接<span class="btn">保存配置</span></div></div></div></main></div></div>
+<section class="sheet" id="v24"><h2>24　模型配置　<span class="tag warm">待复核</span></h2><p>模型服务与生成参数分列，底部统一测试和保存。窄屏按先服务、后参数的顺序排列。</p>
+<div class="board"><div class="manage"><aside><h3>Astra　系统管理</h3><div class="gap"></div><div class="choice"><svg viewBox="0 0 24 24"><path d="M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 4q6 3 0 6m1 4q5 1 5 7"/></svg>用户与权限</div><div class="choice"><svg viewBox="0 0 24 24"><path d="M4 20V4h6a3 3 0 1 1 6 0h4v6a3 3 0 0 1 0 6v4H4Z"/></svg>Skill 管理</div><div class="choice selected"><svg viewBox="0 0 24 24"><path d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"/></svg>模型配置</div><div class="choice"><svg viewBox="0 0 24 24"><path d="M5 3H15L19 7V21H5ZM9 11H15M9 15H15"/></svg>审计日志</div><div class="hr"></div><small>管理员仅查看平台配置与脱敏审计信息，不读取业务消息正文，不能代发消息，也不进入工作台与业务会话。</small><div class="hr"></div>系统管理员　⌄</aside>
+<main class="stack">
+<header class="r"><div><h2>模型配置</h2><small>配置 Agent 使用的 OpenAI 兼容服务。</small></div></header>
+<div class="pad settings">
+<div class="configGrid">
+<div class="service">
+<h3>模型服务<span class="connect">未测试</span></h3>
+<div class="configItem "><span>服务地址</span><div class="input"><span>https://model.example.invalid/v1</span></div><small>填写兼容 OpenAI 协议的服务地址。</small></div>
+<div class="configItem "><span>模型名称</span><div class="input"><span>示例模型</span></div><small>填写服务商提供的模型标识。</small></div>
+<div class="configItem key"><span>API Key</span><div class="input"><span>••••••••</span><small><span class="blue">更换</span></small></div><small>密钥已脱敏，留空则保留原值。</small></div>
+</div>
+<div class="params">
+<h3>生成参数</h3>
+<div class="configItem "><span>采样温度</span><div class="input"><span>0.3</span></div><small>范围 0～2，数值越低，回答越稳定。</small></div>
+<div class="configItem "><span>最大输出</span><div class="input"><span>2048</span><small>Token</small></div><small>范围 1～32,768，限制单次回答的长度。</small></div>
+<div class="configItem "><span>请求超时</span><div class="input"><span>55</span><small>秒</small></div><small>范围 1～600 秒。</small></div>
+</div></div>
+<div class="r saveRow"><small>测试只验证当前填写的配置。保存后立即生效。</small><div class="actions"><span class="btn test">测试连接</span><span class="btn save">保存配置</span></div></div>
+</div></main></div></div>
 <footer>Astra Ultra　·　#69　/　2027.01.02　/　静态取景，示例数据　/　待用户确认后方可开发</footer></section>
 
 <section class="sheet" id="v25"><h2>25　审计日志　<span class="tag warm">待复核</span></h2><p>只读查看操作记录。详情仅包含脱敏信息。</p>
