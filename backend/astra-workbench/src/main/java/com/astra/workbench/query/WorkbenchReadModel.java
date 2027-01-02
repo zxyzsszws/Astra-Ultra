@@ -20,7 +20,6 @@ import com.astra.workbench.web.dto.WorkbenchDtos;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -235,7 +234,7 @@ public class WorkbenchReadModel {
         for (Long eventId : eventIds) {
             WbEvent event = snapshot.events.get(eventId);
             if (event != null && snapshot.eventVisible(event)) {
-                result.add(overview(actor, snapshot, event));
+                result.add(overview(snapshot, event));
             }
         }
         return List.copyOf(result);
@@ -258,8 +257,7 @@ public class WorkbenchReadModel {
         return List.copyOf(result);
     }
 
-    private WorkbenchQueryService.EventOverview overview(CurrentUser actor, Snapshot snapshot,
-                                                          WbEvent event) {
+    private WorkbenchQueryService.EventOverview overview(Snapshot snapshot, WbEvent event) {
         List<WbQuestionThread> questions = snapshot.visibleQuestionsForEvent(event.getId());
         List<WbTask> tasks = snapshot.visibleTasksForEvent(event.getId());
         int replyCount = 0;
@@ -278,8 +276,8 @@ public class WorkbenchReadModel {
                 question.getTitle()));
         }
         return new WorkbenchQueryService.EventOverview(event.getId(), event.getCode(),
-            event.getTitle(), eventConversationName(actor, snapshot, event),
-            snapshot.ownerName(event), snapshot.progressSummary(event), snapshot.nextStep(event),
+            event.getTitle(), snapshot.eventConversationName(event),
+            snapshot.ownerName(event), snapshot.progress(event).summary(), snapshot.nextStep(event),
             snapshot.eventUpdatedAt(event), questions.size(), replyCount, tasks.size(),
             completedTasks, List.copyOf(awaiting));
     }
@@ -340,7 +338,7 @@ public class WorkbenchReadModel {
                 }
             }
             List<Long> replyInConversation = new ArrayList<>();
-            for (WbQuestionReply reply : snapshot.repliesByQuestion.getOrDefault(question.getId(), List.of())) {
+            for (WbQuestionReply reply : snapshot.visibleReplies(question)) {
                 MessageQuery.Message message = snapshot.visibleMessages.get(reply.getMessageId());
                 if (message != null && message.conversationId() == conversationId) {
                     replyInConversation.add(reply.getMessageId());
@@ -356,7 +354,6 @@ public class WorkbenchReadModel {
                     eventId = parent.getId();
                 }
             }
-            Collections.sort(replyInConversation);
             items.add(new WorkbenchDtos.ConversationQuestionItem(question.getId(), question.getCode(),
                 question.getTitle(), question.getStatus(), eventId, List.copyOf(replyInConversation)));
         }
@@ -394,7 +391,7 @@ public class WorkbenchReadModel {
             }
         }
         return new WorkbenchQueryService.Event(event.getId(), event.getCode(), event.getTitle(),
-            snapshot.progressSummary(event), snapshot.nextStep(event), List.copyOf(questions),
+            snapshot.progress(event).summary(), snapshot.nextStep(event), List.copyOf(questions),
             List.copyOf(tasks), List.copyOf(evidenceIds));
     }
 
@@ -501,12 +498,7 @@ public class WorkbenchReadModel {
         List<WbQuestionThread> visibleQuestions = snapshot.visibleQuestionsForEvent(event.getId());
         List<WbTask> visibleTasks = snapshot.visibleTasksForEvent(event.getId());
 
-        List<WbEventEvidence> visibleEvidence = new ArrayList<>();
-        for (WbEventEvidence evidence : snapshot.evidenceByEvent.getOrDefault(event.getId(), List.of())) {
-            if (snapshot.visibleMessages.containsKey(evidence.getMessageId())) {
-                visibleEvidence.add(evidence);
-            }
-        }
+        List<WbEventEvidence> visibleEvidence = snapshot.visibleEvidence(event);
 
         List<WorkbenchDtos.QuestionDto> questionDtos = new ArrayList<>();
         for (WbQuestionThread question : visibleQuestions) {
@@ -517,18 +509,11 @@ public class WorkbenchReadModel {
             taskDtos.add(toTaskDto(actor, snapshot, task));
         }
         List<WorkbenchDtos.EventEvidenceDto> evidenceDtos = new ArrayList<>();
-        List<WbEventEvidence> evidenceByTime = new ArrayList<>(visibleEvidence);
-        evidenceByTime.sort(Comparator
-            .comparing((WbEventEvidence e) -> snapshot.messageSentAt(e.getMessageId()),
-                Comparator.nullsLast(Comparator.reverseOrder()))
-            .thenComparing(WbEventEvidence::getMessageId, Comparator.reverseOrder()));
-        for (WbEventEvidence evidence : evidenceByTime) {
-            evidenceDtos.add(toEvidenceDto(actor, snapshot, evidence));
+        for (WbEventEvidence evidence : visibleEvidence) {
+            evidenceDtos.add(toEvidenceDto(snapshot, evidence));
         }
 
-        WorkbenchDtos.WorkbenchProgress progress = new WorkbenchDtos.WorkbenchProgress(
-            snapshot.progressSummary(event), snapshot.progressEvidenceTime(event),
-            snapshot.progressMessageIds(event));
+        WorkbenchDtos.WorkbenchProgress progress = snapshot.progress(event);
         List<String> pendingTags = snapshot.pendingTags(visibleQuestions, visibleTasks);
         boolean related = snapshot.related(visibleQuestions, visibleTasks);
         List<Long> referenceIds = new ArrayList<>();
@@ -541,7 +526,6 @@ public class WorkbenchReadModel {
         for (WbTask task : visibleTasks) {
             referenceIds.addAll(snapshot.visibleTaskSources(task));
         }
-        referenceIds.addAll(snapshot.progressMessageIds(event));
         for (WbEventEvidence evidence : visibleEvidence) {
             referenceIds.add(evidence.getMessageId());
         }
@@ -589,10 +573,9 @@ public class WorkbenchReadModel {
         List<WbTask> tasks = snapshot.visibleTasksForEvent(event.getId());
         List<String> tags = snapshot.pendingTags(questions, tasks);
         boolean related = snapshot.related(questions, tasks);
-        String progress = snapshot.progressSummary(event);
+        WorkbenchDtos.WorkbenchProgress progress = snapshot.progress(event);
         String nextStep = snapshot.nextStep(event);
         String ownerName = snapshot.ownerName(event);
-        OffsetDateTime evidenceTime = snapshot.progressEvidenceTime(event);
         List<Long> matchedQuestionIds = new ArrayList<>();
         for (WbQuestionThread question : snapshot.awaitingReply(questions)) {
             matchedQuestionIds.add(question.getId());
@@ -628,14 +611,14 @@ public class WorkbenchReadModel {
             if (snapshot.visibleMessages.containsKey(evidence.getMessageId())) {
                 search.add(evidence.getSummary()).add(snapshot.messageSearchText(evidence.getMessageId()));
                 if (!"CONTEXT_ONLY".equals(evidence.getUseType())) {
-                    candidateSearch.add(snapshot.evidenceSummary(evidence))
+                    candidateSearch.add(evidence.getSummary())
                         .add(snapshot.messageSearchText(evidence.getMessageId()));
                 }
             }
         }
         return new Row(new WorkbenchDtos.EventSummary(WorkbenchDtos.ITEM_EVENT, event.getId(),
-            event.getCode(), event.getTitle(), !tags.isEmpty(), tags, progress, nextStep, ownerName,
-            evidenceTime, related, List.copyOf(matchedQuestionIds), List.copyOf(matchedTaskIds)),
+            event.getCode(), event.getTitle(), !tags.isEmpty(), tags, progress.summary(), nextStep, ownerName,
+            progress.evidenceTime(), related, List.copyOf(matchedQuestionIds), List.copyOf(matchedTaskIds)),
             related, !tags.isEmpty(), search.value(), candidateSearch.value());
     }
 
@@ -721,46 +704,20 @@ public class WorkbenchReadModel {
             WorkbenchSupport.toOffset(task.getCompletedAt()), snapshot.visibleTaskSources(task), todo);
     }
 
-    private WorkbenchDtos.EventEvidenceDto toEvidenceDto(CurrentUser actor, Snapshot snapshot,
-                                                         WbEventEvidence evidence) {
+    private WorkbenchDtos.EventEvidenceDto toEvidenceDto(Snapshot snapshot, WbEventEvidence evidence) {
         MessageQuery.Message message = snapshot.visibleMessages.get(evidence.getMessageId());
         if (message == null) {
             throw new IllegalStateException("Visible evidence message was not loaded");
         }
         return new WorkbenchDtos.EventEvidenceDto(evidence.getId(), evidence.getMessageId(), message.code(),
-            message.conversationId(), conversationName(actor, message.conversationId()), message.senderId(),
+            message.conversationId(), snapshot.conversationName(message.conversationId()), message.senderId(),
             message.senderName(), message.sentAt(), nullToEmpty(evidence.getSummary()),
             nullToEmpty(evidence.getStage()), nullToEmpty(evidence.getKind()),
             nullToEmpty(evidence.getUseType()));
     }
 
-    private String conversationName(CurrentUser actor, long conversationId) {
-        try {
-            ConversationQuery.Conversation conversation = conversationQuery.requireReadable(actor, conversationId);
-            return nullToEmpty(conversation.name());
-        } catch (BusinessException ignored) {
-            // MessageQuery already clipped the message; fall back to empty name if core disagrees.
-            return "";
-        }
-    }
-
-    private String eventConversationName(CurrentUser actor, Snapshot snapshot, WbEvent event) {
-        WbEventEvidence primary = snapshot.primarySourceEvidence(event);
-        if (primary == null) {
-            return null;
-        }
-        MessageQuery.Message message = snapshot.visibleMessages.get(primary.getMessageId());
-        if (message == null) {
-            return null;
-        }
-        try {
-            ConversationQuery.Conversation conversation =
-                conversationQuery.requireReadable(actor, message.conversationId());
-            return conversation.name() == null || conversation.name().isBlank()
-                ? null : conversation.name();
-        } catch (BusinessException ignored) {
-            return null;
-        }
+    private static String nonBlankOrNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     private static String normalizeFilter(String filter) {
@@ -867,7 +824,7 @@ public class WorkbenchReadModel {
     }
 
     private Snapshot snapshot(CurrentUser actor) {
-        return new Snapshot(actor, store, messageQuery, userDirectory);
+        return new Snapshot(actor, store, messageQuery, conversationQuery, userDirectory);
     }
 
     private static OffsetDateTime latestSentAt(Snapshot snapshot, Collection<Long> messageIds) {
@@ -957,8 +914,12 @@ public class WorkbenchReadModel {
     }
 
     private static final class Snapshot {
+        private static final Set<String> PROGRESS_KINDS = Set.of("进展或结果", "进展", "结果");
         private final CurrentUser actor;
         private final MessageQuery messageQuery;
+        private final ConversationQuery conversationQuery;
+        private final Map<Long, String> conversationNames = new HashMap<>();
+        private final Map<Long, List<WbEventEvidence>> evidenceByTime = new HashMap<>();
         private final Map<Long, WbEvent> events = new LinkedHashMap<>();
         private final Map<Long, List<WbEventEvidence>> evidenceByEvent = new HashMap<>();
         private final Map<Long, WbQuestionThread> questions = new LinkedHashMap<>();
@@ -972,9 +933,10 @@ public class WorkbenchReadModel {
         private final Map<Long, Boolean> eventVisibility = new HashMap<>();
 
         Snapshot(CurrentUser actor, WorkbenchStore store, MessageQuery messageQuery,
-                 UserDirectoryQuery userDirectory) {
+                 ConversationQuery conversationQuery, UserDirectoryQuery userDirectory) {
             this.actor = actor;
             this.messageQuery = messageQuery;
+            this.conversationQuery = conversationQuery;
             for (WbEvent event : store.listEvents()) {
                 events.put(event.getId(), event);
             }
@@ -1143,7 +1105,12 @@ public class WorkbenchReadModel {
                 latest = later(latest, WorkbenchSupport.toOffset(question.getAskedAt()));
                 latest = later(latest, WorkbenchSupport.toOffset(question.getCreatedAt()));
                 latest = later(latest, WorkbenchSupport.toOffset(question.getResolvedAt()));
-                for (WbQuestionReply reply : visibleReplies(question)) {
+                List<WbQuestionReply> replies = visibleReplies(question);
+                // The aggregate timestamp also changes on replies sent to other conversations.
+                if (replies.size() == repliesByQuestion.getOrDefault(question.getId(), List.of()).size()) {
+                    latest = later(latest, WorkbenchSupport.toOffset(question.getUpdatedAt()));
+                }
+                for (WbQuestionReply reply : replies) {
                     latest = later(latest, WorkbenchSupport.toOffset(reply.getCreatedAt()));
                     MessageQuery.Message message = visibleMessages.get(reply.getMessageId());
                     if (message != null) {
@@ -1215,104 +1182,52 @@ public class WorkbenchReadModel {
             return message.code() + " " + message.senderName() + " " + message.content();
         }
 
-        private WbEventEvidence latestNormalEvidence(WbEvent event) {
-            WbEventEvidence latest = null;
-            for (WbEventEvidence evidence : evidenceByEvent.getOrDefault(event.getId(), List.of())) {
-                if (!visibleMessages.containsKey(evidence.getMessageId())) {
+        String conversationName(long conversationId) {
+            // Core exposes one readable conversation at a time. Share lookups only within this request.
+            return conversationNames.computeIfAbsent(conversationId,
+                id -> nullToEmpty(conversationQuery.requireReadable(actor, id).name()));
+        }
+
+        String eventConversationName(WbEvent event) {
+            // Use the primary evidence in the imported order. Never borrow another name if it is blank.
+            return visibleEvidence(event).stream()
+                .filter(e -> "NORMAL".equals(e.getUseType()))
+                .max(Comparator.comparing(WbEventEvidence::getSortOrder, Comparator.nullsFirst(Integer::compareTo))
+                    .thenComparing(WbEventEvidence::getId))
+                .map(e -> visibleMessages.get(e.getMessageId()))
+                .map(message -> nonBlankOrNull(conversationName(message.conversationId())))
+                .orElse(null);
+        }
+
+        List<WbEventEvidence> visibleEvidence(WbEvent event) {
+            return evidenceByTime.computeIfAbsent(event.getId(), id ->
+                evidenceByEvent.getOrDefault(id, List.of()).stream()
+                    .filter(e -> visibleMessages.containsKey(e.getMessageId()))
+                    .sorted(Comparator.comparing((WbEventEvidence e) -> visibleMessages.get(e.getMessageId()).sentAt(),
+                        Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(WbEventEvidence::getId, Comparator.reverseOrder()))
+                    .toList());
+        }
+
+        WorkbenchDtos.WorkbenchProgress progress(WbEvent event) {
+            // Evidence is newest first. Only dated progress/result facts belong in the chronology.
+            List<WbEventEvidence> evidence = visibleEvidence(event);
+            Set<Long> ids = new LinkedHashSet<>();
+            String summary = "";
+            OffsetDateTime time = null;
+            for (int i = evidence.size() - 1; i >= 0; i--) {
+                WbEventEvidence row = evidence.get(i);
+                if (!"NORMAL".equals(row.getUseType()) || nonBlankOrNull(row.getSummary()) == null
+                    || !PROGRESS_KINDS.contains(nullToEmpty(row.getKind()))) {
                     continue;
                 }
-                if ("CONTEXT_ONLY".equals(evidence.getUseType())) {
-                    continue;
-                }
-                if (latest == null || compareOrder(evidence, latest) > 0) {
-                    latest = evidence;
-                }
-            }
-            return latest;
-        }
-
-        WbEventEvidence primarySourceEvidence(WbEvent event) {
-            WbEventEvidence normal = latestNormalEvidence(event);
-            if (normal != null) {
-                return normal;
-            }
-            WbEventEvidence latest = null;
-            for (WbEventEvidence evidence : evidenceByEvent.getOrDefault(event.getId(), List.of())) {
-                MessageQuery.Message message = visibleMessages.get(evidence.getMessageId());
-                if (message == null) {
-                    continue;
-                }
-                if (latest == null) {
-                    latest = evidence;
-                    continue;
-                }
-                MessageQuery.Message current = visibleMessages.get(latest.getMessageId());
-                if (current == null || message.sentAt().isAfter(current.sentAt())
-                    || (message.sentAt().isEqual(current.sentAt())
-                        && evidence.getMessageId() > latest.getMessageId())) {
-                    latest = evidence;
+                OffsetDateTime sentAt = visibleMessages.get(row.getMessageId()).sentAt();
+                if (sentAt != null && ids.add(row.getMessageId())) {
+                    summary = row.getSummary();
+                    time = sentAt;
                 }
             }
-            return latest;
-        }
-
-        private int compareOrder(WbEventEvidence left, WbEventEvidence right) {
-            int leftOrder = left.getSortOrder() == null ? 0 : left.getSortOrder();
-            int rightOrder = right.getSortOrder() == null ? 0 : right.getSortOrder();
-            if (leftOrder != rightOrder) {
-                return Integer.compare(leftOrder, rightOrder);
-            }
-            long leftId = left.getId() == null ? 0 : left.getId();
-            long rightId = right.getId() == null ? 0 : right.getId();
-            return Long.compare(leftId, rightId);
-        }
-
-        String evidenceSummary(WbEventEvidence evidence) {
-            if (evidence.getSummary() != null && !evidence.getSummary().isBlank()) {
-                return evidence.getSummary();
-            }
-            MessageQuery.Message message = visibleMessages.get(evidence.getMessageId());
-            return message == null ? "" : WorkbenchSupport.truncate(message.content(), 500);
-        }
-
-        OffsetDateTime progressEvidenceTime(WbEvent event) {
-            WbEventEvidence latest = latestNormalEvidence(event);
-            if (latest == null) {
-                return null;
-            }
-            MessageQuery.Message message = visibleMessages.get(latest.getMessageId());
-            return message == null ? null : message.sentAt();
-        }
-
-        String progressSummary(WbEvent event) {
-            WbEventEvidence latest = latestNormalEvidence(event);
-            return latest == null ? "" : evidenceSummary(latest);
-        }
-
-        List<Long> progressMessageIds(WbEvent event) {
-            List<WbEventEvidence> normal = new ArrayList<>();
-            for (WbEventEvidence evidence : evidenceByEvent.getOrDefault(event.getId(), List.of())) {
-                if (visibleMessages.containsKey(evidence.getMessageId())
-                    && !"CONTEXT_ONLY".equals(evidence.getUseType())) {
-                    normal.add(evidence);
-                }
-            }
-            normal.sort((left, right) -> {
-                int order = Integer.compare(left.getSortOrder() == null ? 0 : left.getSortOrder(),
-                    right.getSortOrder() == null ? 0 : right.getSortOrder());
-                return order != 0 ? order : Long.compare(
-                    left.getId() == null ? 0 : left.getId(), right.getId() == null ? 0 : right.getId());
-            });
-            List<Long> result = new ArrayList<>();
-            for (WbEventEvidence evidence : normal) {
-                result.add(evidence.getMessageId());
-            }
-            return List.copyOf(new LinkedHashSet<>(result));
-        }
-
-        OffsetDateTime messageSentAt(long messageId) {
-            MessageQuery.Message message = visibleMessages.get(messageId);
-            return message == null ? null : message.sentAt();
+            return new WorkbenchDtos.WorkbenchProgress(summary, time, List.copyOf(ids));
         }
 
         List<String> pendingTags(List<WbQuestionThread> questionList, List<WbTask> taskList) {
@@ -1433,7 +1348,9 @@ public class WorkbenchReadModel {
                 MessageQuery.Message message = visibleMessages.get(id);
                 if (message != null) {
                     result.add(new WorkbenchDtos.SourceMessageRef(message.id(), message.code(),
-                        message.conversationId()));
+                        message.conversationId(), message.sentAt(),
+                        nonBlankOrNull(conversationName(message.conversationId())),
+                        nonBlankOrNull(message.senderName())));
                 }
             }
             return List.copyOf(result);

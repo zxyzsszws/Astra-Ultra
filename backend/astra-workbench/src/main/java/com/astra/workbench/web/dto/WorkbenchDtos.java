@@ -60,7 +60,10 @@ public final class WorkbenchDtos {
                           String status, String dueText, OffsetDateTime completedAt,
                           List<Long> sourceMessageIds, PersonalTodoDto personalTodo) {}
 
-    public record SourceMessageRef(long id, String code, long conversationId) {}
+    public record SourceMessageRef(long id, String code, long conversationId,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) OffsetDateTime sentAt,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) String conversationName,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) String senderName) {}
 
     public record WorkbenchProgress(String summary, OffsetDateTime evidenceTime, List<Long> messageIds) {}
 
@@ -70,7 +73,9 @@ public final class WorkbenchDtos {
                                    String useType) {}
 
     public record WorkbenchDetail(String itemType, long itemId, Long eventId, String code, String title,
-                                  String state, OffsetDateTime updatedAt, List<String> pendingTags,
+                                  String state,
+                                  @JsonInclude(JsonInclude.Include.NON_NULL) OffsetDateTime updatedAt,
+                                  List<String> pendingTags,
                                   List<SourceMessageRef> sources, WorkbenchProgress progress,
                                   String nextStep, String ownerName, boolean related,
                                   List<QuestionDto> questions, List<TaskDto> tasks,
@@ -78,7 +83,8 @@ public final class WorkbenchDtos {
 
     public record AwaitingQuestion(long id, String title) {}
 
-    public record EventOverview(long eventId, String code, String title, String conversationName,
+    public record EventOverview(long eventId, String code, String title,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) String conversationName,
                                 String ownerName, String progressSummary, String nextStep,
                                 OffsetDateTime updatedAt, int questionCount, int replyCount,
                                 int taskCount, int completedTaskCount,
@@ -90,7 +96,8 @@ public final class WorkbenchDtos {
                              String content, OffsetDateTime sentAt, ReplyToDto replyTo,
                              List<UserBrief> mentions) {}
 
-    public record ReplyResultDto(MessageDto message, boolean deduplicated, QuestionRefDto question) {}
+    public record ReplyResultDto(MessageDto message, boolean deduplicated,
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) QuestionRefDto question) {}
 
     public record ReplyRequest(@NotNull Long targetConversationId, Long questionId,
                                @NotBlank @Size(max = 2000) String content, Long replyToMessageId,

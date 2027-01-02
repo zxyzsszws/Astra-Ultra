@@ -82,15 +82,11 @@ public class WorkbenchReplyService {
         }
 
         List<Long> cited = distinctIds(request.citedMessageIds());
-        validateCitedMessages(actor, request.targetConversationId(), cited);
+        Set<Long> references = new LinkedHashSet<>(cited);
         if (request.replyToMessageId() != null) {
-            Map<Long, MessageQuery.Message> replyTarget =
-                messageQuery.findVisible(actor, Set.of(request.replyToMessageId()));
-            MessageQuery.Message target = replyTarget.get(request.replyToMessageId());
-            if (target == null || target.conversationId() != request.targetConversationId()) {
-                throw new BusinessException(ErrorCode.NOT_FOUND, "引用消息不存在或不在目标会话");
-            }
+            references.add(request.replyToMessageId());
         }
+        validateCitedMessages(actor, request.targetConversationId(), references);
 
         String intent = "wb:" + (request.questionId() == null ? 0 : request.questionId()) + ":"
             + cited.stream().sorted().map(String::valueOf).collect(Collectors.joining(","));
@@ -170,12 +166,11 @@ public class WorkbenchReplyService {
         return new ArrayList<>(distinct);
     }
 
-    private void validateCitedMessages(CurrentUser actor, long targetConversationId, List<Long> cited) {
+    private void validateCitedMessages(CurrentUser actor, long targetConversationId, Set<Long> cited) {
         if (cited.isEmpty()) {
             return;
         }
-        Map<Long, MessageQuery.Message> visible = messageQuery.findVisible(actor,
-            new LinkedHashSet<>(cited));
+        Map<Long, MessageQuery.Message> visible = messageQuery.findVisible(actor, cited);
         if (visible.size() != cited.size()) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "引用证据不存在或不可见");
         }
@@ -185,9 +180,8 @@ public class WorkbenchReplyService {
                 throw new BusinessException(ErrorCode.NOT_FOUND, "引用证据不属于目标会话或不可见");
             }
         }
-        Set<Long> citedSet = Set.copyOf(cited);
         for (WbEventEvidence evidence : store.listEvidence()) {
-            if (citedSet.contains(evidence.getMessageId()) && "CONTEXT_ONLY".equals(evidence.getUseType())) {
+            if (cited.contains(evidence.getMessageId()) && "CONTEXT_ONLY".equals(evidence.getUseType())) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "只读背景证据不可引用");
             }
         }
