@@ -28,7 +28,7 @@ jobs:
           import xml.etree.ElementTree as et
           report = et.parse("astra-app/target/surefire-reports/TEST-com.astra.app.DatabaseSmokeTest.xml")
           suite = report.getroot()
-          if int(suite.attrib["tests"]) < 1 or any(int(suite.attrib[key]) for key in ("skipped", "errors", "failures")):
+          if int(suite.attrib["tests"]) < 3 or any(int(suite.attrib[key]) for key in ("skipped", "errors", "failures")):
               raise SystemExit("DatabaseSmokeTest missing, skipped or failed")
           PY
 

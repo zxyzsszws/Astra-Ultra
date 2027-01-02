@@ -11,6 +11,8 @@ import com.astra.core.chat.dto.ChatViews.ConversationDetail;
 import com.astra.core.chat.dto.ChatViews.ConversationPage;
 import com.astra.core.chat.dto.ChatViews.ConversationSummary;
 import com.astra.core.chat.dto.ChatViews.MessageBrief;
+import com.astra.core.chat.dto.ChatViews.MessageCandidate;
+import com.astra.core.chat.dto.ChatViews.MessageCandidatePage;
 import com.astra.core.chat.dto.ChatViews.MessageContext;
 import com.astra.core.chat.dto.ChatViews.MessagePage;
 import com.astra.core.chat.dto.ChatViews.MessageView;
@@ -31,6 +33,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,6 +48,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ChatQueryService {
   private static final int MENTION_SCAN_LIMIT = 30;
+  private static final int MAX_PAGE_SIZE = 100;
+  private static final int MAX_KEYWORD_LENGTH = 100;
 
   private final ChatConversationMapper conversations;
   private final ChatConversationMemberMapper members;
@@ -81,6 +86,11 @@ public class ChatQueryService {
   public ConversationPage listConversations(CurrentUser actor, String filter, String q,
                                             int page, int pageSize) {
     CurrentUser active = access.requireBusinessUser(actor);
+    validatePaging(page, pageSize);
+    String keyword = q == null ? "" : q.trim();
+    if (keyword.length() > MAX_KEYWORD_LENGTH) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "搜索关键词过长");
+    }
     Set<Long> ids = membership.conversationIdsOf(active.userId());
     if (ids.isEmpty()) {
       return new ConversationPage(List.of(), page, pageSize, 0);
@@ -98,7 +108,6 @@ public class ChatQueryService {
       }
     }
     Map<Long, String> peerNames = directPeerNames(rows, active.userId());
-    String keyword = q == null ? "" : q.trim();
     List<SummaryEntry> entries = new ArrayList<>();
     for (ChatConversation row : rows) {
       SummaryEntry entry = summaryEntry(row, peerNames);
@@ -118,21 +127,23 @@ public class ChatQueryService {
     List<ConversationSummary> items = fromIndex >= toIndex ? List.of()
         : entries.subList(fromIndex, toIndex).stream()
             .map(entry -> toSummary(entry, "at".equals(filter)
-                || hasRecentMention(entry.row.getId(), active.userId())))
+                    || hasRecentMention(entry.row.getId(), active.userId()),
+                canSend(active, entry.row.getId())))
             .toList();
     return new ConversationPage(items, page, pageSize, total);
   }
 
   public ConversationDetail getConversation(CurrentUser actor, long conversationId) {
     CurrentUser active = access.requireBusinessUser(actor);
-    conversationQuery.requireReadable(actor, conversationId);
+    conversationQuery.requireReadable(active, conversationId);
     ChatConversation row = conversations.selectById(conversationId);
     List<com.astra.core.identity.dto.IdentityViews.UserSummary> memberViews =
         userAssembler.ordered(membership.memberUserIds(conversationId));
     long messageCount = messages.selectCount(
         new LambdaQueryWrapper<ChatMessage>().eq(ChatMessage::getConversationId, conversationId));
     return new ConversationDetail(row.getId(), row.getCode(), row.getConversationType(),
-        row.getName() == null ? "" : row.getName(), memberViews, messageCount);
+        row.getName() == null ? "" : row.getName(), memberViews, messageCount,
+        canSend(active, conversationId));
   }
 
   /** 游标分页：无游标取最近一页；beforeId 向旧、afterId 向新；页内按 id 升序。 */
@@ -187,7 +198,7 @@ public class ChatQueryService {
     return messageAssembler.toView(row);
   }
 
-  /** 来源消息上下文（FR-MSG-07）：锚点消息 + 前后各 N 条，均需当前用户可见。 */
+  /** 来源消息上下文（FR-MSG-07）：锚点消息 + 前后各 N 条，均需当前用户可见；读取后再复核权限。 */
   public MessageContext getMessageContext(CurrentUser actor, long messageId, int before,
                                           int after) {
     if (before < 0 || before > 50 || after < 0 || after > 50) {
@@ -199,9 +210,6 @@ public class ChatQueryService {
       throw new BusinessException(ErrorCode.NOT_FOUND, "消息不存在或不可见");
     }
     ChatConversation conversation = conversations.selectById(anchor.getConversationId());
-    ConversationSummary summary = toSummary(
-        summaryEntry(conversation, directPeerNames(List.of(conversation), active.userId())),
-        hasRecentMention(conversation.getId(), active.userId()));
 
     List<ChatMessage> beforeRows = new ArrayList<>(messages.selectList(
         conversationWrapper(anchor.getConversationId()).lt(ChatMessage::getId, messageId)
@@ -210,8 +218,97 @@ public class ChatQueryService {
     List<ChatMessage> afterRows = messages.selectList(
         conversationWrapper(anchor.getConversationId()).gt(ChatMessage::getId, messageId)
             .orderByAsc(ChatMessage::getId).last("LIMIT " + after));
+    // 定位与再次发送的实时复核：成员被判权移除或角色变化后，不返回上下文内容。
+    conversationQuery.requireReadable(active, anchor.getConversationId());
+    ConversationSummary summary = toSummary(
+        summaryEntry(conversation, directPeerNames(List.of(conversation), active.userId())),
+        hasRecentMention(conversation.getId(), active.userId()),
+        canSend(active, conversation.getId()));
     return new MessageContext(summary, messageAssembler.toView(anchor),
         messageAssembler.toViews(beforeRows), messageAssembler.toViews(afterRows));
+  }
+
+  /**
+   * 消息候选（FR-MSG-12 / #53）：在可见会话范围内按消息编号或正文搜索，可限定会话；
+   * 无关键词时按 (sent_at DESC, id DESC) 列出最近消息。权限过滤先于计数、摘要与分页。
+   */
+  public MessageCandidatePage searchMessages(CurrentUser actor, String q, Long conversationId,
+                                             int page, int pageSize) {
+    CurrentUser active = access.requireBusinessUser(actor);
+    validatePaging(page, pageSize);
+    String keyword = q == null ? "" : q.trim();
+    if (keyword.length() > MAX_KEYWORD_LENGTH) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "搜索关键词过长");
+    }
+    List<Long> conversationIds;
+    if (conversationId != null) {
+      if (conversationId <= 0) {
+        throw new BusinessException(ErrorCode.BAD_REQUEST, "会话参数无效");
+      }
+      conversationQuery.requireReadable(active, conversationId);
+      conversationIds = List.of(conversationId);
+    } else {
+      conversationIds = new ArrayList<>(membership.conversationIdsOf(active.userId()));
+    }
+    if (conversationIds.isEmpty()) {
+      return new MessageCandidatePage(List.of(), page, pageSize, 0);
+    }
+
+    long total = messages.selectCount(messageSearchWrapper(conversationIds, keyword));
+    List<ChatMessage> rows = total == 0 ? List.of()
+        : messages.selectList(messageSearchWrapper(conversationIds, keyword)
+            .orderByDesc(ChatMessage::getSentAt).orderByDesc(ChatMessage::getId)
+            .last("LIMIT " + ((long) (page - 1) * pageSize) + "," + pageSize));
+    return new MessageCandidatePage(toCandidates(rows, active), page, pageSize, total);
+  }
+
+  private LambdaQueryWrapper<ChatMessage> messageSearchWrapper(List<Long> conversationIds,
+                                                               String keyword) {
+    LambdaQueryWrapper<ChatMessage> wrapper = new LambdaQueryWrapper<ChatMessage>()
+        .in(ChatMessage::getConversationId, conversationIds);
+    if (!keyword.isEmpty()) {
+      wrapper.and(inner -> inner.like(ChatMessage::getCode, keyword)
+          .or().like(ChatMessage::getContent, keyword));
+    }
+    return wrapper;
+  }
+
+  private List<MessageCandidate> toCandidates(List<ChatMessage> rows, CurrentUser active) {
+    if (rows.isEmpty()) {
+      return List.of();
+    }
+    List<Long> conversationIds = rows.stream().map(ChatMessage::getConversationId)
+        .distinct().toList();
+    List<ChatConversation> conversationRows = conversations.selectBatchIds(conversationIds);
+    Map<Long, String> directNames = directPeerNames(conversationRows, active.userId());
+    Map<Long, String> conversationNames = new HashMap<>();
+    for (ChatConversation row : conversationRows) {
+      String name = "DIRECT".equals(row.getConversationType())
+          ? directNames.getOrDefault(row.getId(), "") : row.getName();
+      conversationNames.put(row.getId(), name == null ? "" : name);
+    }
+    Set<Long> senderIds = rows.stream().map(ChatMessage::getSenderId)
+        .collect(Collectors.toSet());
+    Map<Long, String> senderNames = users.selectBatchIds(senderIds).stream()
+        .collect(Collectors.toMap(IamUser::getId, IamUser::getName, (first, second) -> first));
+    return rows.stream().map(row -> new MessageCandidate("MESSAGE", row.getId(), row.getCode(),
+        MessageAssembler.preview(row.getContent()), row.getConversationId(),
+        conversationNames.getOrDefault(row.getConversationId(), ""),
+        senderNames.getOrDefault(row.getSenderId(), ""),
+        ChatTimes.toOffset(row.getSentAt()))).toList();
+  }
+
+  /** 服务端实时写入判断：当前不可写（非成员）返回 false，其余身份鉴权错误继续向上抛出。 */
+  private boolean canSend(CurrentUser active, long conversationId) {
+    try {
+      conversationQuery.requireWritable(active, conversationId);
+      return true;
+    } catch (BusinessException ex) {
+      if (ex.code() == ErrorCode.NOT_FOUND) {
+        return false;
+      }
+      throw ex;
+    }
   }
 
   /** 获取或创建与指定用户的单聊（FR-DIR-05）；direct_key 保证双方唯一。 */
@@ -333,12 +430,21 @@ public class ChatQueryService {
         .thenComparing(entry -> entry.row.getId());
   }
 
-  private ConversationSummary toSummary(SummaryEntry entry, boolean mention) {
+  private ConversationSummary toSummary(SummaryEntry entry, boolean mention, boolean canSend) {
     ChatConversation row = entry.row;
     MessageBrief last = entry.last == null ? null : messageAssembler.toBrief(entry.last);
     return new ConversationSummary(row.getId(), row.getCode(), row.getConversationType(),
         entry.name, (int) membership.memberCount(row.getId()),
-        last, mention);
+        last, mention, canSend);
+  }
+
+  private void validatePaging(int page, int pageSize) {
+    if (page < 1) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "页码必须大于等于 1");
+    }
+    if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "每页条数必须在 1 到 100 之间");
+    }
   }
 
   private record SummaryEntry(ChatConversation row, String name, ChatMessage last) {}

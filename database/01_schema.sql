@@ -466,6 +466,7 @@ CREATE TABLE `agent_tool_approval` (
   `tool_call_id` BIGINT UNSIGNED NOT NULL COMMENT 'Tool 调用 id（一次调用一条审批）',
   `user_id` BIGINT UNSIGNED NOT NULL COMMENT '有权审批的用户（Run 所属用户）',
   `decision` ENUM('APPROVED','REJECTED') NULL COMMENT '审批决定；NULL=待审批',
+  `approved_arguments` JSON NULL COMMENT '本人确认的完整规范化参数；历史审批不回填',
   `decided_at` DATETIME(3) NULL COMMENT '决定时间',
   `expires_at` DATETIME(3) NOT NULL COMMENT '审批过期时间（建议 TTL 10 分钟）',
   `note` VARCHAR(500) NOT NULL DEFAULT '' COMMENT '备注/取消原因',

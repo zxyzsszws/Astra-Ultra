@@ -212,6 +212,16 @@ public final class SeedFixture {
         return conversationMembers(conversationId).contains(userId);
     }
 
+    public void removeConversationMember(long conversationId, long userId) {
+        Set<Long> current = members.get(conversationId);
+        if (current == null) {
+            return;
+        }
+        Set<Long> next = new LinkedHashSet<>(current);
+        next.remove(userId);
+        members.put(conversationId, Collections.unmodifiableSet(next));
+    }
+
     public Map<Long, MessageQuery.Message> messages() {
         return Collections.unmodifiableMap(messages);
     }

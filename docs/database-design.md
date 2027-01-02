@@ -7,7 +7,7 @@
 | 输入 | `docs/domain-model.md`、`docs/requirements.md`、`docs/ui-design.md` §2/§9 |
 | 目标数据库 | MySQL 8.0.16+（InnoDB / utf8mb4 / utf8mb4_0900_ai_ci），开发库名 `astra` |
 | 交付文件 | `database/01_schema.sql`（DDL）、`database/02_seed_sample.sql`（样例数据）、`database/README.md`（导入说明） |
-| 状态 | Iter 3 变更为迁移设计，执行阶段以 Flyway 实际版本为准 |
+| 状态 | Iter 3 审批参数由 Flyway V3 增量交付 |
 
 > 说明：本文描述表结构设计、模块归属、索引/约束与样例数据口径；运行时以 Flyway 迁移为准，`database/01_schema.sql` 为对应结构快照。
 
@@ -207,10 +207,10 @@ audit_log.actor_id ──> iam_user.id（可空=系统/登录失败等）
 
 ---
 
-### 3.3.1 Iter 3 迁移设计（尚未执行）
+### 3.3.1 Iter 3 迁移（V3）
 
 - `agent_tool_call.arguments` 保留原始提案；允许缺少待补字段。`agent_tool_approval` 新增 `approved_arguments JSON NULL`。仅本人有效确认后保存经规范化的完整参数，与决定同事务、不可变。未决、拒绝、过期及迁移前历史行保持 NULL。修改字段由原提案与批准版本比对，审计及 SSE 不保存完整参数。不得自动回填或重新执行历史批准单。
-- 上线前排空旧版本活跃写入并核查待审单；对仍有效的待审提案，确认时重新校验并写入批准版本。执行方不能用 NULL 回退执行原稿。按下一空闲 Flyway 版本（预计 V3）增量迁移，保留 V1/V2，同步独立建库快照与集成夹具。验证空库、V2 升级、旧记录可读、重复启动。回退前停止写入、核对在途决定，保留新增列和已批准值。
+- 上线前排空旧版本活跃写入并核查待审单；对仍有效的待审提案，确认时重新校验并写入批准版本。执行方不能用 NULL 回退执行原稿。按 `V3__approval_arguments.sql` 增量迁移，保留 V1/V2，同步独立建库快照与集成夹具。验证空库、V2 升级、旧记录可读、重复启动。回退前停止写入、核对在途决定，保留新增列和已批准值。
 - 用户级互斥：在同一短事务内先按固定顺序锁定该用户 `agent_session` 行集合（含目标行，MySQL RR、用户索引范围锁），再用当前读检查该用户的 RUNNING/WAITING_APPROVAL、校验归属并插入；冲突整体回滚。所有创建路径同序，禁止只锁当前会话或依赖进程内标志。并发开新会话、删会话、死锁重试需实测，锁内不得请求模型。
 - 消息快照复用 `idx_chat_message_conversation_time`，以 EXPLAIN 验证范围扫描。`query_workbench` 沿用字符串工具名和 JSON 白名单，不改存量 Skill 授权。卡片不建历史快照表，摘要不持久化整批原文或跨进程检查点。
 

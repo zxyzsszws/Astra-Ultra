@@ -286,7 +286,13 @@
 
 ## 9. 基线核验记录
 
-### 2027-01-01 · Iter 3 设计交接
+### Iter 3 实施与公共集成（第 8 步已启动）
+
+- [Core #61](https://github.com/zxyzsszws/Astra-Ultra/pull/61) 已交付 C1/C2，合并提交 `40b20bb` 的[主干三项 CI](https://github.com/zxyzsszws/Astra-Ultra/actions/runs/53087747877) 通过。C005 分页验证不能代替 #32 全文归并。
+- 公共基线使用 V3、独立快照及应用预算配置。复验见 §5，容器模式执行 DatabaseSmokeTest，分别检查空库、V2 历史审批升级、独立建库快照。上线和回退按 [数据库设计 §3.3.1](database-design.md) 排空旧写入，保留批准值。
+- [Agent #62](https://github.com/zxyzsszws/Astra-Ultra/pull/62) 需对接 W1/W2 的真实查询与概览后复验。F1～F4 和 W1/W2 按[分工](parallel-development.md)交付。§4.0、UC-01～08、#32 和 #38 仍待联调，不据公共 CI 放行。
+
+### 2027-01-01 · Iter 3 设计交接（历史）
 
 用户确认 Q1～Q40、T1～T22。[图 04～06](https://github.com/zxyzsszws/Astra-Ultra/pull/49) 已单独合入。现行需求、OpenAPI 0.3 和设计 token 为实施目标；现有业务实现仍是上一轮基线。任务见[十项分工](parallel-development.md)，#32、#38 保持开放至真实验收。实施前等待用户开启第 8 步，公共迁移及运行配置尚未执行。§4.0 无已通过项，历史勾选不替代本轮复验。
 

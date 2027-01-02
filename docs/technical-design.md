@@ -346,6 +346,8 @@ P0 统一采用 **REST 写入 + SSE 服务端推送**；不引入 WebSocket。
 | `ASTRA_JWT_SECRET` / `ASTRA_JWT_EXPIRE_MINUTES` | JWT 密钥（必须覆盖默认）与过期时间（默认 480） |
 | `ASTRA_LLM_KEY_SECRET` | 模型 API Key 加密主密钥（32 字节 Base64，env 注入） |
 | `ASTRA_AGENT_MAX_STEPS` / `ASTRA_AGENT_RUN_TIMEOUT_SECONDS` | Harness 最大步数（默认 16）/运行超时（默认 120） |
+| `ASTRA_AGENT_SUMMARY_TIMEOUT_SECONDS` | 长摘要整次累计秒数（默认 900，含切换前执行时间） |
+| `ASTRA_AGENT_SUMMARY_CONTEXT_TOKENS` / `ASTRA_AGENT_SUMMARY_MAX_CALLS` | 长摘要模型上下文预算（默认 8192）及内部调用上限（默认 2048），按模型容量下调 |
 | `ASTRA_AGENT_APPROVAL_TTL_MINUTES` | 审批 TTL（默认 10） |
 | `ASTRA_AGENT_THREAD_POOL_*` | Run 执行线程池大小/队列 |
 | `ASTRA_CORS_ALLOWED_ORIGINS` | 跨域白名单（dev：`http://localhost:5173`） |

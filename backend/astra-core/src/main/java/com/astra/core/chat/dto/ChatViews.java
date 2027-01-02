@@ -17,10 +17,11 @@ public final class ChatViews {
 
   /** name 为群名或当前用户可见的单聊对方姓名，无法确定时为空字符串。 */
   public record ConversationSummary(long id, String code, String type, String name, int memberCount,
-                                    MessageBrief lastMessage, boolean hasMention) {}
+                                    MessageBrief lastMessage, boolean hasMention, boolean canSend) {}
 
   public record ConversationDetail(long id, String code, String type, String name,
-                                   List<UserSummary> members, long visibleMessageCount) {}
+                                   List<UserSummary> members, long visibleMessageCount,
+                                   boolean canSend) {}
 
   public record ConversationPage(List<ConversationSummary> items, int page, int pageSize, long total) {}
 
@@ -34,6 +35,14 @@ public final class ChatViews {
 
   public record MessagePage(List<MessageView> items, boolean hasMore, Long nextAfterId,
                             Long nextBeforeId) {}
+
+  /** 消息候选（OpenAPI CandidateResponse.data.items，type 固定 MESSAGE）：label 为正文摘录。 */
+  public record MessageCandidate(String type, long id, String code, String label,
+                                 long conversationId, String conversationName, String senderName,
+                                 OffsetDateTime sentAt) {}
+
+  public record MessageCandidatePage(List<MessageCandidate> items, int page, int pageSize,
+                                     long total) {}
 
   public record MessageContext(ConversationSummary conversation, MessageView anchor,
                                List<MessageView> before, List<MessageView> after) {}
