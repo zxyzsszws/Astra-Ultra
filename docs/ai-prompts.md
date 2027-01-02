@@ -26,7 +26,8 @@ Iter 3 按 FR-SHELL 和 F1～F4 分工处理常驻左栏、右侧标签、消息
 - 从 generated.d.ts 引用 operations 和 components，用 satisfies 约束测试数据。REST 走 src/api，SSE 走 src/sse。后端未就绪时在测试中替换请求层，禁止生产假登录、身份切换或失败时回退假数据。
 - 聊天 SSE 是通知，重连后按 afterId 补拉并按消息 id 去重。会话信息与 listConversationQuestions 分别加载，相关事项失败不应清空成员。普通消息不传 questionId，答复问题走 replyInWorkbench，重试沿用原幂等键。
 - 工作台使用 /work/:itemType/:itemId 和服务端 counts，不能用当前页估总数。复用 contextFor 将 event/question 转成 EVENT/QUESTION，传数字主键。Agent 用 runId 和 seq 去重，重连带 afterSeq；审批卡由服务端状态恢复。Markdown 经 DOMPurify，前端只做权限展示。
-- 验收时检查 1440 和 1024 宽度、键盘操作、空态、接口失败和刷新恢复。报告真实浏览器检查结果及截图位置。
+- 所有用户可见改动逐状态核对已确认图号和 token，含登录、管理和共享组件。缺稿、待复核、冲突先停并上报，禁止自行设计。按 docs/acceptance-gates.md 的 visual-gate 提交同尺寸对照、计算样式与实页交互证据，视觉与功能分别验收。
+- #69 事件详情只在问题下答复，筛选不决定提交对象；问题与任务行无高亮，保留原消息定位。事件卡只取 run_finished.payload.answerItems，兼容旧记录；禁止从 tool_result.refs 批量补卡。
 
 协作和交付
 - HTTP 与 SSE 字段以 docs/openapi.yaml 为准，Java 跨模块签名以提供方 api 包为准。禁止改 prototype/、共享契约、公共模块、迁移、seed 和他组代码。新增依赖、变更接口或发现冲突时，暂停受影响部分，给出 [CR] 草稿，写明现状、最小改动、涉及模块、兼容性和验收用例。继续不受影响的工作。
@@ -106,6 +107,7 @@ M0 默认任务：在 src/test 建立确定性的 Stub LLM、假时钟及 Core�
 实现与验收
 - 只操作 agent_*。业务数据只通过 core.api 与 workbench.api 获取。请求身份和异步 Run 所有人均以服务端记录为准；上下文和审批执行前都重新校验权限。禁止模型代发、直连数据库或返回私有推理。
 - 只读工具限 query_workbench、analyze_event、summarize_conversation、draft_reply，草稿不发送。写工具限 create_question、create_task，必须等待 Run 本人补齐并确认，以持久化的最终批准参数调用工作台接口。
+- 涉及 FR-AGENT-12 时，按 docs/technical-design.md 的 answer-selection 系统提示与 docs/api-design.md 的 answer-items 契约选卡。先用 Stub 验证 7 选 2、空、越界、部分覆盖、重连和撤权；内部选集不进入正文或日志。
 - 同一用户跨会话只允许一个活跃 Run。事件先落库再推送，按 runId + seq 去重，afterSeq 只回放更大的序号。恢复时能重建待审批卡。审批等待暂停运行预算；验证取消、过期、拒绝、双击与确认后角色变化。领取调用和业务写入按技术方案保证事务一致。
 - 测试已结束 Run 不再执行、并发确认只写一次、断线可连续回放、超时无业务写入、停用 Skill 不可用、密钥省略时保留且查询只返回掩码。
 
@@ -128,6 +130,7 @@ M0 默认任务：在 src/test 建立确定性的 Stub LLM、假时钟及 Core�
 
 公共职责
 - 维护父 POM、astra-app 装配和配置、CI、部署、迁移号、seed 及验收证据。Core 提供 common、安全链和 OpenAPI 技术方案，验收分支协调公共修改。跨模块变更先评估 [CR]，明确影响、替代方案、兼容性与测试；先合契约再由四组同步。禁止更改已执行迁移、重建共享数据库或未经用户明确授权替换 prototype/ 静态稿。
+- 每个涉及界面的任务列已确认原型图号和状态；核验最新提交的实页证据，分别记录功能和视觉结论。未确认、缺证或有偏差均阻断，CI 全绿也不放行。
 - 只在本轮授权范围内直接修复公共问题。涉及业务实现的问题写明文件、复现方法、影响、负责模块和复验条件，交还对应负责人。普通及公共 PR 无需人工批准。按验收门禁 §6.2 检查最新提交的三项 CI、讨论和阻断缺陷。验收负责人可在授权范围内合并自己的验收 PR。
 - 四份任务分别对应 dev/frontend、dev/core、dev/workbench、dev/agent。每份列出目标、FR/BR/UC、可写目录、上游接口、测试替身、验收步骤、交付证据、阻塞和依赖。各自只在独立工作树开发。不要让四组同时改 OpenAPI、app、父 POM 或迁移文件。
 

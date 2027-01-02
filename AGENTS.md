@@ -80,7 +80,7 @@ D:\edge\design\
 5. `docs/database-design.md` + `database/`：表结构、迁移与样例数据。
 6. `docs/parallel-development.md`、`docs/development-constraints.md` 与 `docs/acceptance-gates.md`：开发前必读的约束、PR 清单、门禁与验收。
 7. `docs/github-mcp-workflow.md`：GitHub MCP 配置/API Key 规则、角色分工、PR 流程、`[CR]` 变更请求、验收负责人合并与管理 main 的规则。
-8. `docs/prototype-inventory.md`：涉及双栏视觉时，按图号查对应画面与适用阶段。
+8. `docs/prototype-inventory.md`：任何用户可见变更先查图号、状态、批准范围和适用阶段。
 
 规则：
 
@@ -90,8 +90,10 @@ D:\edge\design\
 ## 4. 双栏静态稿的使用边界
 
 1. `prototype/双栏界面静态稿.html` 仅供离线查看。日常开发只读；更换底稿须由用户明确授权，单独记录范围并同步更新索引。不得从历史版本恢复或参考旧原型。
-2. 双栏布局和视觉层级看静态稿。图 01～06 的阶段及图 07～08 的 P1 范围见索引。业务行为、权限和数据以现行需求、领域模型与契约为准。稿中未画出的功能不能据此删除。
+2. 全前端（含登录、管理、浮层、共享组件和适配）只按索引已确认的原型画面与状态开发。业务行为、权限和数据以现行需求、领域模型与契约为准。稿中未画出的功能不能据此删除。
 3. 正式前端使用 Vue 组件和设计 token。不得直接复制、导入或打包静态稿，不将示例数据或固定尺寸写入业务代码。开发测试样例使用 `database/02_seed_sample.sql`。
+4. 缺图、缺状态、待复核、规范冲突或需要调整时，暂停受影响界面并上报；由验收负责人协调补稿、用户确认、更新索引与规范后再开工。禁止自行设计、添加、替换或省略样式、文案、控件和交互。
+5. [原型一致性](docs/acceptance-gates.md#visual-gate)为独立合并与发布门禁。任务列图号与状态，PR 附同尺寸对照和交互证据。缺证、未确认偏差、视觉或功能任一未通过均阻断；CI 通过不能替代视觉复核。
 
 **明确已剔除的功能**（范围见 `docs/requirements.md` §1.3～1.4）：
 

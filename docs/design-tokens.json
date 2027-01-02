@@ -1,9 +1,9 @@
 {
   "$meta": {
     "name": "Astra Design Tokens",
-    "version": "1.1.0",
-    "status": "iter-3-approved",
-    "date": "2027-01-01",
+    "version": "1.2.0",
+    "status": "issue-69-design",
+    "date": "2027-01-02",
     "basis": "P0 设计基线；双栏改版视觉参考见 docs/prototype-inventory.md",
     "companion": "docs/ui-design.md",
     "units": "px",
@@ -343,7 +343,17 @@
   "workspace": {
     "agentWidth": "42%",
     "businessWidth": "58%",
-    "note": "默认及恢复比例。双栏起点使用 breakpoint.compact；更窄切换单栏。"
+    "answerMaxWidth": "828px",
+    "answerGutter": "22px",
+    "answerGutterNarrow": "14px",
+    "answerCompactMax": "640px",
+    "askMaxWidth": "560px",
+    "surface": "#FCFCFD",
+    "composerRadius": "22px",
+    "replyRadius": "10px",
+    "editorFocus": "#185AC2",
+    "editorRing": "0 0 0 2px rgba(24, 90, 194, 0.094)",
+    "note": "双栏起点 breakpoint.compact；图 12 全宽共用阅读列，≤answerCompactMax 缩减留白。图 13 焦点仅在外层容器。"
   },
   "breakpoint": {
     "mobile": 520,

@@ -370,6 +370,16 @@
   /* workspace */
   --workspace-agent-width: 42%;
   --workspace-business-width: 58%;
+  --workspace-answer-max-width: 828px;
+  --workspace-answer-gutter: 22px;
+  --workspace-answer-gutter-narrow: 14px;
+  --workspace-answer-compact-max: 640px;
+  --workspace-ask-max-width: 560px;
+  --workspace-surface: #FCFCFD;
+  --workspace-composer-radius: 22px;
+  --workspace-reply-radius: 10px;
+  --workspace-editor-focus: #185AC2;
+  --workspace-editor-ring: 0 0 0 2px rgba(24, 90, 194, 0.094);
   /* breakpoint */
   --breakpoint-mobile: 520px;
   --breakpoint-narrow: 768px;
