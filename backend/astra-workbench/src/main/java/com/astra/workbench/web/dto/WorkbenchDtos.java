@@ -21,9 +21,16 @@ public final class WorkbenchDtos {
 
     public record EventSummary(String itemType, long itemId, String code, String title, boolean pending,
                                List<String> pendingTags, String progressSummary, String nextStep,
-                               String ownerName, OffsetDateTime evidenceTime, boolean related) {}
+                               String ownerName, OffsetDateTime evidenceTime, boolean related,
+                               List<Long> matchedQuestionIds, List<Long> matchedTaskIds) {}
 
     public record EventPage(List<EventSummary> items, int page, int pageSize, long total, Counts counts) {}
+
+    public record CandidateItem(String type, long id, String code, String label, Long eventId,
+                                Long conversationId, String conversationName, String senderName,
+                                OffsetDateTime sentAt) {}
+
+    public record CandidatePage(List<CandidateItem> items, int page, int pageSize, long total) {}
 
     public record ConversationQuestionItem(long id, String code, String title, String status, Long eventId,
                                            List<Long> replyMessageIds) {}
@@ -59,10 +66,19 @@ public final class WorkbenchDtos {
                                    String useType) {}
 
     public record WorkbenchDetail(String itemType, long itemId, Long eventId, String code, String title,
-                                  String state, List<String> pendingTags, List<SourceMessageRef> sources,
-                                  WorkbenchProgress progress, String nextStep, String ownerName,
-                                  boolean related, List<QuestionDto> questions, List<TaskDto> tasks,
+                                  String state, OffsetDateTime updatedAt, List<String> pendingTags,
+                                  List<SourceMessageRef> sources, WorkbenchProgress progress,
+                                  String nextStep, String ownerName, boolean related,
+                                  List<QuestionDto> questions, List<TaskDto> tasks,
                                   List<EventEvidenceDto> evidence) {}
+
+    public record AwaitingQuestion(long id, String title) {}
+
+    public record EventOverview(long eventId, String code, String title, String conversationName,
+                                String ownerName, String progressSummary, String nextStep,
+                                OffsetDateTime updatedAt, int questionCount, int replyCount,
+                                int taskCount, int completedTaskCount,
+                                List<AwaitingQuestion> awaitingReply) {}
 
     public record ReplyToDto(long messageId, String senderName, String contentPreview) {}
 

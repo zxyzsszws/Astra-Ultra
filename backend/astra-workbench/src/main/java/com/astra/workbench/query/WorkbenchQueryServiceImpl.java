@@ -2,6 +2,7 @@ package com.astra.workbench.query;
 
 import com.astra.common.security.CurrentUser;
 import com.astra.workbench.api.WorkbenchQueryService;
+import java.util.List;
 import org.springframework.stereotype.Service;
 
 /** Production WorkbenchQueryService backed by wb_* read model and core visibility APIs. */
@@ -21,5 +22,15 @@ public class WorkbenchQueryServiceImpl implements WorkbenchQueryService {
     @Override
     public Question requireQuestion(CurrentUser actor, long questionId) {
         return readModel.requireQuestion(actor, questionId);
+    }
+
+    @Override
+    public Page queryWorkbench(CurrentUser actor, Criteria criteria) {
+        return readModel.queryWorkbench(actor, criteria);
+    }
+
+    @Override
+    public List<EventOverview> eventOverviews(CurrentUser actor, List<Long> eventIds) {
+        return readModel.eventOverviews(actor, eventIds);
     }
 }
