@@ -172,6 +172,20 @@ class CoreServicesMysqlTest extends CoreMysqlTestBase {
     BusinessException intentConflict = catchBusiness(() -> messageCommand.send(U008,
         new MessageCommand.Send(4, "同键重放", null, Set.of(), "svc-key-replay", "wb:0:")));
     assertThat(intentConflict.code()).isEqualTo(ErrorCode.CONFLICT);
+
+    BusinessException referenceConflict = catchBusiness(() -> messageCommand.send(U008,
+        new MessageCommand.Send(4, "同键重放", 803L, Set.of(), "svc-key-replay", "chat")));
+    assertThat(referenceConflict.code()).isEqualTo(ErrorCode.CONFLICT);
+
+    BusinessException mentionConflict = catchBusiness(() -> messageCommand.send(U008,
+        new MessageCommand.Send(4, "同键重放", null, ids(11), "svc-key-replay", "chat")));
+    assertThat(mentionConflict.code()).isEqualTo(ErrorCode.CONFLICT);
+
+    assertThat(messages.selectCount(new LambdaQueryWrapper<ChatMessage>()
+        .eq(ChatMessage::getContent, "同键重放"))).isEqualTo(1);
+    assertThat(dedupeRows.selectCount(null)).isEqualTo(1);
+    assertThat(audits.selectCount(new LambdaQueryWrapper<AuditLog>()
+        .eq(AuditLog::getActionType, "MESSAGE_SENT"))).isEqualTo(1);
   }
 
   @Test

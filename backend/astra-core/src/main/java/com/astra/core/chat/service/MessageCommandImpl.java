@@ -29,9 +29,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -39,6 +41,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * MessageCommand 生产实现（BR-13 幂等，技术方案 §3.4）：
  * 会话行锁串行发送 → 校验 → 客户端键/60 秒内容窗口查重（完整指纹相符才复用，缺失或不符 409）
  * → 新消息/提及/去重记录/会话时间/审计同一事务 → 提交后才推送 SSE。
+ * 独立发送先锁会话再建立快照；外层事务通过短只读事务读取锁后已提交视图，不在共享去重索引上加锁。
  */
 @Service
 public class MessageCommandImpl implements MessageCommand {
@@ -57,12 +60,14 @@ public class MessageCommandImpl implements MessageCommand {
   private final ChatEventBus eventBus;
   private final MessageProperties properties;
   private final ObjectMapper json;
+  private final MessageSendVisibilityReader readViews;
 
   public MessageCommandImpl(ChatConversationMapper conversations, ChatMessageMapper messages,
                             ChatMessageMentionMapper mentions, ChatMessageDedupeMapper dedupes,
                             ChatMembershipService membership, IamUserMapper users,
                             IdentityAccessService access, AuditService audit, ChatEventBus eventBus,
-                            MessageProperties properties, ObjectMapper json) {
+                            MessageProperties properties, ObjectMapper json,
+                            MessageSendVisibilityReader readViews) {
     this.conversations = conversations;
     this.messages = messages;
     this.mentions = mentions;
@@ -74,6 +79,7 @@ public class MessageCommandImpl implements MessageCommand {
     this.eventBus = eventBus;
     this.properties = properties;
     this.json = json;
+    this.readViews = readViews;
   }
 
   public record MessageCreatedPayload(long conversationId, long messageId, long senderId,
@@ -84,60 +90,70 @@ public class MessageCommandImpl implements MessageCommand {
   @Override
   @Transactional(rollbackFor = Exception.class)
   public Result send(CurrentUser actor, Send command) {
-    CurrentUser active = access.requireActiveUser(actor);
-    if (active.role() == CurrentUser.Role.ADMIN) {
-      throw new BusinessException(ErrorCode.FORBIDDEN, "系统管理员不能发送业务消息");
-    }
-    validate(command);
+    boolean newTransaction = TransactionAspectSupport.currentTransactionStatus().isNewTransaction();
     long conversationId = command.conversationId();
 
-    ChatConversation conversation = conversations.lockById(conversationId);
+    ChatConversation conversation;
+    CurrentUser active;
+    if (newTransaction) {
+      // 独立发送：会话锁是第一笔数据库操作（锁定读不建立一致性读快照）；随后的普通读在锁后建立快照。
+      conversation = conversations.lockById(conversationId);
+      active = access.requireActiveUser(actor);
+      if (active.role() == CurrentUser.Role.ADMIN) {
+        throw new BusinessException(ErrorCode.FORBIDDEN, "系统管理员不能发送业务消息");
+      }
+      validate(command);
+    } else {
+      // 外层事务可能已经建立旧快照；保留原校验顺序，锁后通过独立只读事务取最新已提交视图。
+      active = access.requireActiveUser(actor);
+      if (active.role() == CurrentUser.Role.ADMIN) {
+        throw new BusinessException(ErrorCode.FORBIDDEN, "系统管理员不能发送业务消息");
+      }
+      validate(command);
+      conversation = conversations.lockById(conversationId);
+    }
     if (conversation == null || !membership.isMember(conversationId, active.userId())) {
       throw new BusinessException(ErrorCode.NOT_FOUND, "会话不存在或不可访问");
     }
-    if (command.replyToMessageId() != null) {
-      ChatMessage target = messages.selectById(command.replyToMessageId());
-      if (target == null || target.getConversationId() != conversationId) {
-        throw new BusinessException(ErrorCode.BAD_REQUEST, "引用消息不在目标会话中");
-      }
-    }
-    validateMentions(conversationId, command.mentionedUserIds());
 
     String contentHash = Sha256.hex(command.content());
     String clientKeyHash = command.idempotencyKey() == null || command.idempotencyKey().isBlank()
         ? null : Sha256.hex(command.idempotencyKey());
     long replyKey = command.replyToMessageId() == null ? 0L : command.replyToMessageId();
     String intentHash = intentHash(command, replyKey);
-
-    if (clientKeyHash != null) {
-      ChatMessageDedupe row = dedupes.findByClientKey(active.userId(), conversationId, clientKeyHash);
-      if (row != null) {
-        if (expired(row)) {
-          dedupes.deleteById(row.getId());
-        } else {
-          requireFingerprint(row, intentHash, "同一幂等键的请求参数不一致");
-          Result replay = replay(row, active);
-          if (replay != null) {
-            return replay;
-          }
-        }
-      }
-    }
-
     long bucket = System.currentTimeMillis() / 1000L / properties.dedupeBucketSeconds();
     LocalDateTime now = ChatTimes.now();
     LocalDateTime windowStart = now.minusSeconds(properties.dedupeBucketSeconds());
-    List<ChatMessageDedupe> windowRows = dedupes.findInWindow(active.userId(), conversationId,
-        replyKey, contentHash, bucket, bucket - 1);
-    for (ChatMessageDedupe row : windowRows) {
-      if (row.getCreatedAt() == null || row.getCreatedAt().isBefore(windowStart)) {
-        continue;
+
+    MessageSendVisibilityReader.View currentView = readViews.readInCurrentTransaction(
+        active.userId(), conversationId, clientKeyHash, replyKey, contentHash, bucket, bucket - 1);
+    MessageSendVisibilityReader.View freshView = newTransaction ? currentView
+        : readViews.readInFreshTransaction(active.userId(), conversationId, clientKeyHash, replyKey,
+            contentHash, bucket, bucket - 1);
+
+    if (replyKey != 0L) {
+      ChatMessage target = currentView.replyTarget() != null
+          && currentView.replyTarget().getConversationId() == conversationId
+          ? currentView.replyTarget() : null;
+      if (target == null && freshView.replyTarget() != null
+          && freshView.replyTarget().getConversationId() == conversationId) {
+        target = freshView.replyTarget();
       }
-      requireFingerprint(row, intentHash, "相同消息内容与既有请求的指纹不一致");
-      Result replay = replay(row, active);
+      if (target == null) {
+        throw new BusinessException(ErrorCode.BAD_REQUEST, "引用消息不在目标会话中");
+      }
+    }
+    validateMentions(conversationId, command.mentionedUserIds());
+
+    if (!newTransaction) {
+      Result replay = tryReplay(currentView, active, intentHash, windowStart);
       if (replay != null) {
         return replay;
       }
+    }
+    Result replay = tryReplay(freshView, active, intentHash, windowStart);
+    if (replay != null) {
+      return replay;
     }
 
     ChatMessage row = new ChatMessage();
@@ -146,8 +162,9 @@ public class MessageCommandImpl implements MessageCommand {
     row.setContent(command.content());
     row.setSentAt(now);
     row.setReplyToMessageId(command.replyToMessageId());
-    // code 列非空且无默认值：先写唯一占位，插入拿到自增 id 后再更新为正式编号。
-    row.setCode("MA-" + System.nanoTime());
+    // code 列非空且无默认值：先写高熵唯一占位，插入拿到自增 id 后再更新为正式编号。
+    // System.nanoTime() 在并发线程可能取到相同值，会撞 uk_chat_message_code 并触发死锁。
+    row.setCode("MA-" + UUID.randomUUID().toString().replace("-", "").substring(0, 28));
     messages.insert(row);
     row.setCode("MA" + String.format("%06d", row.getId()));
     messages.updateById(row);
@@ -199,6 +216,9 @@ public class MessageCommandImpl implements MessageCommand {
     if (command.intent() == null || command.intent().isBlank()) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "发送意图不能为空");
     }
+    if (command.replyToMessageId() != null && command.replyToMessageId() <= 0L) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "引用消息编号必须为正数");
+    }
     if (command.idempotencyKey() != null
         && command.idempotencyKey().length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "幂等键超出长度限制");
@@ -237,19 +257,43 @@ public class MessageCommandImpl implements MessageCommand {
     }
   }
 
-  private Result replay(ChatMessageDedupe row, CurrentUser active) {
-    ChatMessage original = messages.selectById(row.getMessageId());
+  private Result tryReplay(MessageSendVisibilityReader.View view, CurrentUser active,
+                           String intentHash, LocalDateTime windowStart) {
+    if (view.clientMatch() != null) {
+      ChatMessageDedupe row = view.clientMatch().row();
+      if (expired(row)) {
+        dedupes.deleteById(row.getId());
+      } else {
+        requireFingerprint(row, intentHash, "同一幂等键的请求参数不一致");
+        Result replay = replay(view.clientMatch(), active);
+        if (replay != null) {
+          return replay;
+        }
+      }
+    }
+    for (MessageSendVisibilityReader.Match match : view.windowMatches()) {
+      ChatMessageDedupe row = match.row();
+      if (row.getCreatedAt() == null || row.getCreatedAt().isBefore(windowStart)) {
+        continue;
+      }
+      requireFingerprint(row, intentHash, "相同消息内容与既有请求的指纹不一致");
+      Result replay = replay(match, active);
+      if (replay != null) {
+        return replay;
+      }
+    }
+    return null;
+  }
+
+  private Result replay(MessageSendVisibilityReader.Match match, CurrentUser active) {
+    ChatMessage original = match.original();
     if (original == null) {
       return null;
     }
-    Set<Long> mentionIds = mentions.selectList(
-            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ChatMessageMention>()
-                .eq(ChatMessageMention::getMessageId, original.getId()))
-        .stream().map(ChatMessageMention::getMentionedUserId).collect(java.util.stream.Collectors.toSet());
     MessageQuery.Message message = new MessageQuery.Message(original.getId(), original.getCode(),
         original.getConversationId(), original.getSenderId(), active.name(),
         original.getContent(), ChatTimes.toOffset(original.getSentAt()),
-        original.getReplyToMessageId(), mentionIds);
+        original.getReplyToMessageId(), match.mentionIds());
     return new Result(message, true);
   }
 
