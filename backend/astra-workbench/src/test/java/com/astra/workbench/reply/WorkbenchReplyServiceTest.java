@@ -17,6 +17,7 @@ import com.astra.workbench.query.WorkbenchSupport;
 import com.astra.workbench.store.entity.WbEvent;
 import com.astra.workbench.store.entity.WbEventEvidence;
 import com.astra.workbench.store.entity.WbQuestionReply;
+import com.astra.workbench.store.entity.WbQuestionThread;
 import com.astra.workbench.testsupport.InMemoryConversationQuery;
 import com.astra.workbench.testsupport.InMemoryMessageCommand;
 import com.astra.workbench.testsupport.InMemoryMessageQuery;
@@ -27,6 +28,7 @@ import com.astra.workbench.testsupport.SeedFixture;
 import com.astra.workbench.web.dto.WorkbenchDtos;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
@@ -142,6 +144,48 @@ class WorkbenchReplyServiceTest {
     }
 
     @Test
+    void replayReadsBindingAndQuestionStatusOutsideAnOlderSnapshot() {
+        InMemoryWorkbenchStore.State olderSnapshot = store.snapshot();
+        WorkbenchDtos.ReplyRequest request = new WorkbenchDtos.ReplyRequest(4L, 20L,
+            "旧快照中的合法重放", null, List.of());
+        WorkbenchDtos.ReplyResultDto first = service.reply(u008, request, "k-old-snapshot", "req_first");
+
+        store.useStaleReplayView(olderSnapshot);
+        try {
+            WorkbenchDtos.ReplyResultDto replay =
+                service.reply(u008, request, "k-old-snapshot", "req_replay");
+            assertThat(replay.deduplicated()).isTrue();
+            assertThat(replay.message().id()).isEqualTo(first.message().id());
+            assertThat(replay.question().id()).isEqualTo(20L);
+            assertThat(replay.question().status()).isEqualTo("REPLIED");
+            assertThat(store.findQuestionReplyByMessageForShare(first.message().id())).isPresent();
+            assertThat(audit.entries()).hasSize(1);
+        } finally {
+            store.clearStaleReplayView();
+        }
+    }
+
+    @Test
+    void replayRechecksQuestionVisibilityAfterDeduplication() {
+        WorkbenchDtos.ReplyRequest request = new WorkbenchDtos.ReplyRequest(4L, 20L,
+            "重放前撤权", null, List.of());
+        WorkbenchDtos.ReplyResultDto first = service.reply(u008, request, "k-revoked", "req_first");
+        MessageCommand revokingReplay = (actor, command) -> {
+            seed.removeConversationMember(1L, 8L);
+            seed.removeConversationMember(4L, 8L);
+            return new MessageCommand.Result(seed.message(first.message().id()), true);
+        };
+        WorkbenchReplyService replayService = new WorkbenchReplyService(store, readModel, messages,
+            conversations, revokingReplay, audit, clock);
+
+        assertBusinessError(() -> replayService.reply(u008, request, "k-revoked", "req_replay"),
+            ErrorCode.NOT_FOUND);
+        assertThat(store.findQuestionReplyByMessageForShare(first.message().id())).isPresent();
+        assertThat(store.listQuestionReplies()).hasSize(1);
+        assertThat(audit.entries()).hasSize(1);
+    }
+
+    @Test
     void invalidConversationQuestionCitedEvidenceAndReplyTargetAreRejected() {
         int messagesBefore = seed.messages().size();
         assertBusinessError(() -> service.reply(u001, new WorkbenchDtos.ReplyRequest(
@@ -203,6 +247,84 @@ class WorkbenchReplyServiceTest {
         assertThat(audit.entries()).hasSize(1);
         assertThat(audit.entries().get(0).entry().actionType())
             .isEqualTo(AuditAction.WORKBENCH_REPLY_SENT);
+    }
+
+    @Test
+    void crossConversationQuestionReplyAdvancesOnlyTheBoundQuestionAndReplaysOnce() {
+        addOpenQuestion(902L, "Q-902", 2L, List.of(803L));
+        WorkbenchDtos.ReplyRequest request = new WorkbenchDtos.ReplyRequest(1L, 20L,
+            "三所高校窗口已确认，请按计划复测。", null, List.of(814L));
+
+        WorkbenchDtos.ReplyResultDto first = service.reply(u008, request, "k-cross-session", "req_cross");
+        assertThat(first.deduplicated()).isFalse();
+        assertThat(first.message().conversationId()).isEqualTo(1L);
+        assertThat(first.question().id()).isEqualTo(20L);
+        assertThat(first.question().status()).isEqualTo("REPLIED");
+        assertThat(store.findQuestion(20L).orElseThrow().getStatus()).isEqualTo("REPLIED");
+        assertThat(store.findQuestion(902L).orElseThrow().getStatus()).isEqualTo("OPEN");
+        assertThat(store.listQuestionReplies()).singleElement()
+            .satisfies(row -> assertThat(row.getQuestionId()).isEqualTo(20L));
+        assertThat(store.findQuestion(902L).orElseThrow().getStatus()).isEqualTo("OPEN");
+        assertThat(audit.entries()).hasSize(1);
+
+        WorkbenchDtos.ReplyResultDto replay = service.reply(u008, request, "k-cross-session", "req_cross");
+        assertThat(replay.deduplicated()).isTrue();
+        assertThat(replay.message().id()).isEqualTo(first.message().id());
+        assertThat(store.listQuestionReplies()).hasSize(1);
+        assertThat(store.findQuestion(20L).orElseThrow().getStatus()).isEqualTo("REPLIED");
+        assertThat(store.findQuestion(902L).orElseThrow().getStatus()).isEqualTo("OPEN");
+        assertThat(audit.entries()).hasSize(1);
+    }
+
+    @Test
+    void hiddenParentQuestionCanBeRepliedAndEventMessageLeavesQuestionsUntouched() {
+        addOpenQuestion(902L, "Q-902", 2L, List.of(803L));
+        WorkbenchDtos.ReplyResultDto hiddenParent = service.reply(u008,
+            new WorkbenchDtos.ReplyRequest(4L, 901L, "补充对 Q-901 的答复", null, List.of()),
+            "k-hidden-parent", "req_hidden");
+        assertThat(hiddenParent.deduplicated()).isFalse();
+        assertThat(hiddenParent.question()).isEqualTo(new WorkbenchDtos.QuestionRefDto(
+            901L, "Q-901", "构造样例：父事件不可见的问题单", "REPLIED", null));
+        assertThat(store.findQuestion(901L).orElseThrow().getStatus()).isEqualTo("REPLIED");
+        assertThat(hiddenParent.message().conversationId()).isEqualTo(4L);
+
+        WorkbenchDtos.ReplyResultDto normal = service.reply(u008,
+            new WorkbenchDtos.ReplyRequest(4L, null, "事件级普通消息", 803L, List.of(803L)),
+            "k-event-message", "req_event");
+        assertThat(normal.question()).isNull();
+        assertThat(store.findQuestion(20L).orElseThrow().getStatus()).isEqualTo("OPEN");
+        assertThat(store.findQuestion(902L).orElseThrow().getStatus()).isEqualTo("OPEN");
+        assertThat(store.findQuestionReplyByMessage(normal.message().id())).isEmpty();
+        assertThat(service.reply(u008, new WorkbenchDtos.ReplyRequest(
+            4L, null, "事件级普通消息", 803L, List.of(803L)),
+            "k-event-message", "req_event").deduplicated()).isTrue();
+        assertThat(store.listQuestionReplies()).hasSize(1);
+        assertThat(audit.entries()).hasSize(2);
+    }
+
+    private void addOpenQuestion(long id, String code, long eventId, List<Long> sourceIds) {
+        WbQuestionThread question = new WbQuestionThread();
+        question.setId(id);
+        question.setCode(code);
+        question.setEventId(eventId);
+        question.setTitle("同事件第二个问题");
+        question.setQuestionText("仅绑定的问题应被推进状态。");
+        question.setAskedBy(11L);
+        question.setAskedAt(LocalDateTime.parse("2026-12-29T09:00:00"));
+        question.setSourceConversationId(4L);
+        question.setAnchorMessageId(sourceIds.get(0));
+        question.setAssigneeId(8L);
+        question.setStatus("OPEN");
+        question.setKind("咨询");
+        question.setTopic("");
+        question.setVerifySummary("");
+        question.setCreatedAt(LocalDateTime.parse("2026-12-29T09:00:00"));
+        question.setUpdatedAt(LocalDateTime.parse("2026-12-29T09:00:00"));
+        store.putQuestion(question);
+        int order = 0;
+        for (Long sourceId : sourceIds) {
+            store.putQuestionSource(id, sourceId, order++);
+        }
     }
 
     private static void assertBusinessError(ThrowingCallable callable, ErrorCode code) {

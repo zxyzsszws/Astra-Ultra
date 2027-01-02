@@ -54,50 +54,24 @@ public class WorkbenchReadModel {
 
     public WorkbenchDtos.EventPage listEvents(CurrentUser actor, String filter, String q, int page,
                                               int pageSize) {
+        return listEvents(actor, filter, null, q, page, pageSize);
+    }
+
+    public WorkbenchDtos.EventPage listEvents(CurrentUser actor, String filter, String quickFilter,
+                                              String q, int page, int pageSize) {
         WorkbenchSupport.requireBusinessActor(actor);
         WorkbenchSupport.validatePage(page, pageSize);
-        String normalizedFilter = filter == null || filter.isBlank() ? "mine" : filter.trim();
-        if (!List.of("mine", "other", "all").contains(normalizedFilter)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "filter 只能是 mine、other 或 all");
-        }
+        String normalizedFilter = normalizeFilter(filter);
+        String normalizedQuickFilter = normalizeQuickFilter(quickFilter);
         String keyword = WorkbenchSupport.normalizeQuery(q);
         Snapshot snapshot = snapshot(actor);
 
-        List<Row> rows = new ArrayList<>();
-        for (WbEvent event : snapshot.events.values()) {
-            if (!snapshot.eventVisible(event)) {
-                continue;
-            }
-            rows.add(eventRow(actor, snapshot, event));
-        }
-        for (WbQuestionThread question : snapshot.questions.values()) {
-            if (!snapshot.questionVisible(question)) {
-                continue;
-            }
-            WbEvent parent = question.getEventId() == null ? null : snapshot.events.get(question.getEventId());
-            if (parent != null && snapshot.eventVisible(parent)) {
-                continue;
-            }
-            rows.add(questionRow(actor, snapshot, question));
-        }
+        List<Row> rows = allRows(actor, snapshot);
         if (!keyword.isEmpty()) {
             rows.removeIf(row -> !row.searchText.contains(keyword));
         }
-
-        int mine = 0;
-        int other = 0;
-        int pending = 0;
-        for (Row row : rows) {
-            if (row.related) {
-                mine++;
-            } else {
-                other++;
-            }
-            if (row.pending) {
-                pending++;
-            }
-        }
-        WorkbenchDtos.Counts counts = new WorkbenchDtos.Counts(mine, other, mine + other, pending);
+        rows.removeIf(row -> !matchesQuickFilter(row, normalizedQuickFilter));
+        WorkbenchDtos.Counts counts = counts(rows);
 
         List<Row> filtered = new ArrayList<>();
         for (Row row : rows) {
@@ -114,6 +88,215 @@ public class WorkbenchReadModel {
             items.add(row.summary);
         }
         return new WorkbenchDtos.EventPage(List.copyOf(items), page, pageSize, total, counts);
+    }
+
+    public WorkbenchDtos.CandidatePage listCandidates(CurrentUser actor, String type, String q,
+                                                      int page, int pageSize) {
+        WorkbenchSupport.requireBusinessActor(actor);
+        WorkbenchSupport.validatePage(page, pageSize);
+        String normalizedType = normalizeCandidateType(type);
+        String keyword = WorkbenchSupport.normalizeQuery(q);
+        Snapshot snapshot = snapshot(actor);
+
+        List<Row> rows = new ArrayList<>();
+        if ("EVENT".equals(normalizedType)) {
+            for (WbEvent event : snapshot.events.values()) {
+                if (snapshot.eventVisible(event)) {
+                    rows.add(eventRow(actor, snapshot, event));
+                }
+            }
+        } else {
+            for (WbQuestionThread question : snapshot.questions.values()) {
+                if (snapshot.questionVisible(question)) {
+                    rows.add(questionRow(actor, snapshot, question));
+                }
+            }
+        }
+        if (!keyword.isEmpty()) {
+            rows.removeIf(row -> !row.candidateSearchText.contains(keyword));
+        }
+        rows.sort(ROW_ORDER);
+        long total = rows.size();
+        List<WorkbenchDtos.CandidateItem> items = new ArrayList<>();
+        for (Row row : WorkbenchSupport.slice(rows, page, pageSize)) {
+            WorkbenchDtos.EventSummary summary = row.summary;
+            Long eventId = null;
+            if ("QUESTION".equals(normalizedType)) {
+                eventId = snapshot.visibleEventId(snapshot.questions.get(summary.itemId()));
+            }
+            items.add(new WorkbenchDtos.CandidateItem(normalizedType, summary.itemId(),
+                summary.code(), summary.title(), eventId, null, null, null, null));
+        }
+        return new WorkbenchDtos.CandidatePage(List.copyOf(items), page, pageSize, total);
+    }
+
+    public WorkbenchQueryService.Page queryWorkbench(CurrentUser actor,
+                                                      WorkbenchQueryService.Criteria criteria) {
+        WorkbenchSupport.requireBusinessActor(actor);
+        if (criteria == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "查询条件不能为空");
+        }
+        String type = normalizeQueryType(criteria.type());
+        String filter = normalizeFilter(criteria.filter());
+        String quickFilter = normalizeQuickFilter(criteria.quickFilter());
+        WorkbenchSupport.validatePage(criteria.page(), criteria.pageSize());
+        String keyword = WorkbenchSupport.normalizeQuery(criteria.q());
+        Snapshot snapshot = snapshot(actor);
+        List<QueryRow> rows = new ArrayList<>();
+
+        if ("EVENT".equals(type)) {
+            for (WbEvent event : snapshot.events.values()) {
+                if (!snapshot.eventVisible(event)) {
+                    continue;
+                }
+                Row row = eventRow(actor, snapshot, event);
+                rows.add(new QueryRow(new WorkbenchQueryService.Fact("EVENT", event.getId(),
+                    event.getCode(), null, event.getTitle(), nullToEmpty(event.getState())),
+                    row.related, row.pending, row.summary.evidenceTime(), row.searchText,
+                    !row.summary.matchedQuestionIds().isEmpty(),
+                    !row.summary.matchedTaskIds().isEmpty()));
+            }
+        } else if ("QUESTION".equals(type)) {
+            for (WbQuestionThread question : snapshot.questions.values()) {
+                if (!snapshot.questionVisible(question)) {
+                    continue;
+                }
+                Row row = questionRow(actor, snapshot, question);
+                rows.add(new QueryRow(new WorkbenchQueryService.Fact("QUESTION", question.getId(),
+                    question.getCode(), snapshot.visibleEventId(question), question.getTitle(),
+                    question.getStatus()), row.related, row.pending,
+                    row.summary.evidenceTime(), row.searchText,
+                    !row.summary.matchedQuestionIds().isEmpty(), false));
+            }
+        } else {
+            for (WbTask task : snapshot.tasks.values()) {
+                WbEvent parent = snapshot.events.get(task.getEventId());
+                if (parent == null || !snapshot.eventVisible(parent) || !snapshot.taskVisible(task)) {
+                    continue;
+                }
+                boolean related = Objects.equals(task.getOwnerId(), actor.userId());
+                boolean incomplete = !"COMPLETED".equals(task.getStatus());
+                SearchText search = new SearchText().add(task.getCode()).add(task.getTaskText())
+                    .add(snapshot.userName(task.getOwnerId())).add(parent.getCode())
+                    .add(parent.getTitle());
+                List<Long> sources = snapshot.visibleTaskSources(task);
+                for (Long messageId : sources) {
+                    search.add(snapshot.messageSearchText(messageId));
+                }
+                rows.add(new QueryRow(new WorkbenchQueryService.Fact("TASK", task.getId(),
+                    task.getCode(), parent.getId(), task.getTaskText(), task.getStatus()),
+                    related, related && incomplete,
+                    latestSentAt(snapshot, sources), search.value(), false,
+                    related && incomplete));
+            }
+        }
+        if (!keyword.isEmpty()) {
+            rows.removeIf(row -> !row.searchText.contains(keyword));
+        }
+        rows.removeIf(row -> !matchesQuickFilter(row, quickFilter));
+        int mine = 0;
+        int other = 0;
+        int pending = 0;
+        for (QueryRow row : rows) {
+            if (row.related) {
+                mine++;
+            } else {
+                other++;
+            }
+            if (row.pending) {
+                pending++;
+            }
+        }
+        WorkbenchQueryService.Counts counts = new WorkbenchQueryService.Counts(
+            mine, other, mine + other, pending);
+        List<QueryRow> filtered = new ArrayList<>();
+        for (QueryRow row : rows) {
+            if ("all".equals(filter) || ("mine".equals(filter) && row.related)
+                || ("other".equals(filter) && !row.related)) {
+                filtered.add(row);
+            }
+        }
+        filtered.sort(QUERY_ROW_ORDER);
+        long total = filtered.size();
+        List<WorkbenchQueryService.Fact> items = new ArrayList<>();
+        for (QueryRow row : WorkbenchSupport.slice(filtered, criteria.page(), criteria.pageSize())) {
+            items.add(row.fact);
+        }
+        return new WorkbenchQueryService.Page(List.copyOf(items), criteria.page(),
+            criteria.pageSize(), total, counts);
+    }
+
+    public List<WorkbenchQueryService.EventOverview> eventOverviews(CurrentUser actor,
+                                                                     List<Long> eventIds) {
+        WorkbenchSupport.requireBusinessActor(actor);
+        validateOverviewIds(eventIds);
+        Snapshot snapshot = snapshot(actor);
+        List<WorkbenchQueryService.EventOverview> result = new ArrayList<>();
+        for (Long eventId : eventIds) {
+            WbEvent event = snapshot.events.get(eventId);
+            if (event != null && snapshot.eventVisible(event)) {
+                result.add(overview(actor, snapshot, event));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    public List<WorkbenchDtos.EventOverview> listEventOverviews(CurrentUser actor,
+                                                                List<Long> eventIds) {
+        List<WorkbenchDtos.EventOverview> result = new ArrayList<>();
+        for (WorkbenchQueryService.EventOverview overview : eventOverviews(actor, eventIds)) {
+            List<WorkbenchDtos.AwaitingQuestion> awaiting = new ArrayList<>();
+            for (WorkbenchQueryService.AwaitingQuestion question : overview.awaitingReply()) {
+                awaiting.add(new WorkbenchDtos.AwaitingQuestion(question.id(), question.title()));
+            }
+            result.add(new WorkbenchDtos.EventOverview(overview.eventId(), overview.code(),
+                overview.title(), overview.conversationName(), overview.ownerName(),
+                overview.progressSummary(), overview.nextStep(), overview.updatedAt(),
+                overview.questionCount(), overview.replyCount(), overview.taskCount(),
+                overview.completedTaskCount(), List.copyOf(awaiting)));
+        }
+        return List.copyOf(result);
+    }
+
+    private WorkbenchQueryService.EventOverview overview(CurrentUser actor, Snapshot snapshot,
+                                                          WbEvent event) {
+        List<WbQuestionThread> questions = snapshot.visibleQuestionsForEvent(event.getId());
+        List<WbTask> tasks = snapshot.visibleTasksForEvent(event.getId());
+        int replyCount = 0;
+        for (WbQuestionThread question : questions) {
+            replyCount += snapshot.visibleReplies(question).size();
+        }
+        int completedTasks = 0;
+        for (WbTask task : tasks) {
+            if ("COMPLETED".equals(task.getStatus())) {
+                completedTasks++;
+            }
+        }
+        List<WorkbenchQueryService.AwaitingQuestion> awaiting = new ArrayList<>();
+        for (WbQuestionThread question : snapshot.awaitingReply(questions)) {
+            awaiting.add(new WorkbenchQueryService.AwaitingQuestion(question.getId(),
+                question.getTitle()));
+        }
+        return new WorkbenchQueryService.EventOverview(event.getId(), event.getCode(),
+            event.getTitle(), eventConversationName(actor, snapshot, event),
+            snapshot.ownerName(event), snapshot.progressSummary(event), snapshot.nextStep(event),
+            snapshot.eventUpdatedAt(event), questions.size(), replyCount, tasks.size(),
+            completedTasks, List.copyOf(awaiting));
+    }
+
+    private void validateOverviewIds(List<Long> eventIds) {
+        if (eventIds == null || eventIds.isEmpty() || eventIds.size() > 20) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "eventIds 必须包含 1 到 20 个唯一事件 ID");
+        }
+        Set<Long> seen = new LinkedHashSet<>();
+        for (Long eventId : eventIds) {
+            if (eventId == null || eventId <= 0) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "eventId 必须为正整数");
+            }
+            if (!seen.add(eventId)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "eventIds 不能包含重复事件");
+            }
+        }
     }
 
     public WorkbenchDtos.WorkbenchDetail getItem(CurrentUser actor, String itemType, long itemId) {
@@ -239,6 +422,21 @@ public class WorkbenchReadModel {
             question.getStatus(), snapshot.visibleEventId(question));
     }
 
+    /**
+     * Replay after Core has serialized the send: read the committed question status with a current
+     * read, while preserving the normal visibility check against the caller's clipped snapshot.
+     */
+    public WorkbenchDtos.QuestionRefDto requireQuestionRefForReplay(CurrentUser actor, long questionId) {
+        WorkbenchSupport.requireBusinessActor(actor);
+        Snapshot snapshot = snapshot(actor);
+        WbQuestionThread question = store.findQuestionForShare(questionId).orElse(null);
+        if (question == null || !snapshot.questionVisible(question)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "问题不存在或不可见");
+        }
+        return new WorkbenchDtos.QuestionRefDto(question.getId(), question.getCode(), question.getTitle(),
+            question.getStatus(), snapshot.visibleEventId(question));
+    }
+
     public WbEvent requireVisibleEvent(CurrentUser actor, long eventId) {
         WorkbenchSupport.requireBusinessActor(actor);
         Snapshot snapshot = snapshot(actor);
@@ -300,23 +498,8 @@ public class WorkbenchReadModel {
     }
 
     private WorkbenchDtos.WorkbenchDetail eventDetail(CurrentUser actor, Snapshot snapshot, WbEvent event) {
-        List<WbQuestionThread> visibleQuestions = new ArrayList<>();
-        for (WbQuestionThread question : snapshot.attachedQuestions(event.getId())) {
-            if (snapshot.questionVisible(question)) {
-                visibleQuestions.add(question);
-            }
-        }
-        visibleQuestions.sort(Comparator
-            .comparing(WbQuestionThread::getAskedAt, Comparator.nullsLast(Comparator.reverseOrder()))
-            .thenComparing(WbQuestionThread::getId, Comparator.reverseOrder()));
-
-        List<WbTask> visibleTasks = new ArrayList<>();
-        for (WbTask task : snapshot.attachedTasks(event.getId())) {
-            if (snapshot.taskVisible(task)) {
-                visibleTasks.add(task);
-            }
-        }
-        visibleTasks.sort(Comparator.comparing(WbTask::getId).reversed());
+        List<WbQuestionThread> visibleQuestions = snapshot.visibleQuestionsForEvent(event.getId());
+        List<WbTask> visibleTasks = snapshot.visibleTasksForEvent(event.getId());
 
         List<WbEventEvidence> visibleEvidence = new ArrayList<>();
         for (WbEventEvidence evidence : snapshot.evidenceByEvent.getOrDefault(event.getId(), List.of())) {
@@ -364,9 +547,10 @@ public class WorkbenchReadModel {
         }
         List<WorkbenchDtos.SourceMessageRef> sources = snapshot.sourceRefs(referenceIds);
         return new WorkbenchDtos.WorkbenchDetail(WorkbenchDtos.ITEM_EVENT, event.getId(), event.getId(),
-            event.getCode(), event.getTitle(), nullToEmpty(event.getState()), pendingTags, sources, progress,
-            snapshot.nextStep(event), snapshot.ownerName(event), related, List.copyOf(questionDtos),
-            List.copyOf(taskDtos), List.copyOf(evidenceDtos));
+            event.getCode(), event.getTitle(), nullToEmpty(event.getState()),
+            snapshot.eventUpdatedAt(event), pendingTags, sources, progress,
+            snapshot.nextStep(event), snapshot.ownerName(event), related,
+            List.copyOf(questionDtos), List.copyOf(taskDtos), List.copyOf(evidenceDtos));
     }
 
     private WorkbenchDtos.WorkbenchDetail questionDetail(CurrentUser actor, Snapshot snapshot,
@@ -395,31 +579,34 @@ public class WorkbenchReadModel {
             || Objects.equals(question.getAssigneeId(), actor.userId());
         return new WorkbenchDtos.WorkbenchDetail(WorkbenchDtos.ITEM_QUESTION, question.getId(),
             visibleEvent == null ? null : visibleEvent.getId(), question.getCode(), question.getTitle(), "",
-            pendingTags, snapshot.sourceRefs(referenceIds), progress, questionNextStep(question.getStatus()),
-            snapshot.questionOwnerName(question), related, questionDtos, List.of(), List.of());
+            null, pendingTags, snapshot.sourceRefs(referenceIds), progress,
+            questionNextStep(question.getStatus()), snapshot.questionOwnerName(question), related,
+            questionDtos, List.of(), List.of());
     }
 
     private Row eventRow(CurrentUser actor, Snapshot snapshot, WbEvent event) {
-        List<WbQuestionThread> questions = new ArrayList<>();
-        for (WbQuestionThread question : snapshot.attachedQuestions(event.getId())) {
-            if (snapshot.questionVisible(question)) {
-                questions.add(question);
-            }
-        }
-        List<WbTask> tasks = new ArrayList<>();
-        for (WbTask task : snapshot.attachedTasks(event.getId())) {
-            if (snapshot.taskVisible(task)) {
-                tasks.add(task);
-            }
-        }
+        List<WbQuestionThread> questions = snapshot.visibleQuestionsForEvent(event.getId());
+        List<WbTask> tasks = snapshot.visibleTasksForEvent(event.getId());
         List<String> tags = snapshot.pendingTags(questions, tasks);
         boolean related = snapshot.related(questions, tasks);
         String progress = snapshot.progressSummary(event);
         String nextStep = snapshot.nextStep(event);
         String ownerName = snapshot.ownerName(event);
         OffsetDateTime evidenceTime = snapshot.progressEvidenceTime(event);
+        List<Long> matchedQuestionIds = new ArrayList<>();
+        for (WbQuestionThread question : snapshot.awaitingReply(questions)) {
+            matchedQuestionIds.add(question.getId());
+        }
+        List<Long> matchedTaskIds = new ArrayList<>();
+        for (WbTask task : tasks) {
+            if (Objects.equals(task.getOwnerId(), actor.userId())
+                && !"COMPLETED".equals(task.getStatus())) {
+                matchedTaskIds.add(task.getId());
+            }
+        }
         SearchText search = new SearchText().add(event.getCode()).add(event.getTitle())
             .add(event.getState());
+        SearchText candidateSearch = new SearchText().add(event.getCode()).add(event.getTitle());
         for (WbQuestionThread question : questions) {
             search.add(question.getCode()).add(question.getTitle()).add(question.getQuestionText())
                 .add(snapshot.userName(question.getAskedBy()))
@@ -440,11 +627,16 @@ public class WorkbenchReadModel {
         for (WbEventEvidence evidence : snapshot.evidenceByEvent.getOrDefault(event.getId(), List.of())) {
             if (snapshot.visibleMessages.containsKey(evidence.getMessageId())) {
                 search.add(evidence.getSummary()).add(snapshot.messageSearchText(evidence.getMessageId()));
+                if (!"CONTEXT_ONLY".equals(evidence.getUseType())) {
+                    candidateSearch.add(snapshot.evidenceSummary(evidence))
+                        .add(snapshot.messageSearchText(evidence.getMessageId()));
+                }
             }
         }
         return new Row(new WorkbenchDtos.EventSummary(WorkbenchDtos.ITEM_EVENT, event.getId(),
             event.getCode(), event.getTitle(), !tags.isEmpty(), tags, progress, nextStep, ownerName,
-            evidenceTime, related), related, !tags.isEmpty(), search.value());
+            evidenceTime, related, List.copyOf(matchedQuestionIds), List.copyOf(matchedTaskIds)),
+            related, !tags.isEmpty(), search.value(), candidateSearch.value());
     }
 
     private Row questionRow(CurrentUser actor, Snapshot snapshot, WbQuestionThread question) {
@@ -462,15 +654,20 @@ public class WorkbenchReadModel {
         SearchText search = new SearchText().add(question.getCode()).add(question.getTitle())
             .add(question.getQuestionText()).add(snapshot.userName(question.getAskedBy()))
             .add(snapshot.userName(question.getAssigneeId()));
+        SearchText candidateSearch = new SearchText().add(question.getCode())
+            .add(question.getTitle()).add(question.getQuestionText());
         for (Long messageId : associated) {
             search.add(snapshot.messageSearchText(messageId));
         }
+        List<Long> matchedQuestionIds = isAwaitingReply(actor, question)
+            ? List.of(question.getId()) : List.of();
         WorkbenchDtos.EventSummary summary = new WorkbenchDtos.EventSummary(
             WorkbenchDtos.ITEM_QUESTION, question.getId(), question.getCode(), question.getTitle(),
             !tags.isEmpty(), tags, nullToEmpty(question.getQuestionText()),
             questionNextStep(question.getStatus()), snapshot.questionOwnerName(question),
-            evidenceTime, related);
-        return new Row(summary, related, !tags.isEmpty(), search.value());
+            evidenceTime, related, matchedQuestionIds, List.of());
+        return new Row(summary, related, !tags.isEmpty(), search.value(),
+            candidateSearch.value());
     }
 
     private WorkbenchQueryService.Question toApiQuestion(Snapshot snapshot, WbQuestionThread question,
@@ -547,6 +744,128 @@ public class WorkbenchReadModel {
         }
     }
 
+    private String eventConversationName(CurrentUser actor, Snapshot snapshot, WbEvent event) {
+        WbEventEvidence primary = snapshot.primarySourceEvidence(event);
+        if (primary == null) {
+            return null;
+        }
+        MessageQuery.Message message = snapshot.visibleMessages.get(primary.getMessageId());
+        if (message == null) {
+            return null;
+        }
+        try {
+            ConversationQuery.Conversation conversation =
+                conversationQuery.requireReadable(actor, message.conversationId());
+            return conversation.name() == null || conversation.name().isBlank()
+                ? null : conversation.name();
+        } catch (BusinessException ignored) {
+            return null;
+        }
+    }
+
+    private static String normalizeFilter(String filter) {
+        String normalized = filter == null || filter.isBlank() ? "mine" : filter.trim();
+        if (!List.of("mine", "other", "all").contains(normalized)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "filter 只能是 mine、other 或 all");
+        }
+        return normalized;
+    }
+
+    private static String normalizeQuickFilter(String quickFilter) {
+        if (quickFilter == null || quickFilter.isBlank()) {
+            return null;
+        }
+        String normalized = quickFilter.trim();
+        if (!List.of("awaitingReply", "myTasks").contains(normalized)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                "quickFilter 只能是 awaitingReply 或 myTasks");
+        }
+        return normalized;
+    }
+
+    private static String normalizeCandidateType(String type) {
+        if (type == null || type.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "type 不能为空");
+        }
+        String normalized = type.trim().toUpperCase(Locale.ROOT);
+        if (!List.of("EVENT", "QUESTION").contains(normalized)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "type 只能是 EVENT 或 QUESTION");
+        }
+        return normalized;
+    }
+
+    private static String normalizeQueryType(String type) {
+        if (type == null || type.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "type 不能为空");
+        }
+        String normalized = type.trim().toUpperCase(Locale.ROOT);
+        if (!List.of("EVENT", "QUESTION", "TASK").contains(normalized)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                "type 只能是 EVENT、QUESTION 或 TASK");
+        }
+        return normalized;
+    }
+
+    private List<Row> allRows(CurrentUser actor, Snapshot snapshot) {
+        List<Row> rows = new ArrayList<>();
+        for (WbEvent event : snapshot.events.values()) {
+            if (snapshot.eventVisible(event)) {
+                rows.add(eventRow(actor, snapshot, event));
+            }
+        }
+        for (WbQuestionThread question : snapshot.questions.values()) {
+            if (!snapshot.questionVisible(question)) {
+                continue;
+            }
+            WbEvent parent = question.getEventId() == null ? null : snapshot.events.get(question.getEventId());
+            if (parent != null && snapshot.eventVisible(parent)) {
+                continue;
+            }
+            rows.add(questionRow(actor, snapshot, question));
+        }
+        return rows;
+    }
+
+    private static WorkbenchDtos.Counts counts(List<Row> rows) {
+        int mine = 0;
+        int other = 0;
+        int pending = 0;
+        for (Row row : rows) {
+            if (row.related) {
+                mine++;
+            } else {
+                other++;
+            }
+            if (row.pending) {
+                pending++;
+            }
+        }
+        return new WorkbenchDtos.Counts(mine, other, mine + other, pending);
+    }
+
+    private static boolean matchesQuickFilter(Row row, String quickFilter) {
+        if (quickFilter == null) {
+            return true;
+        }
+        if ("awaitingReply".equals(quickFilter)) {
+            return !row.summary.matchedQuestionIds().isEmpty();
+        }
+        return !row.summary.matchedTaskIds().isEmpty();
+    }
+
+    private static boolean matchesQuickFilter(QueryRow row, String quickFilter) {
+        if (quickFilter == null) {
+            return true;
+        }
+        return "awaitingReply".equals(quickFilter)
+            ? row.quickAwaitingReply : row.quickMyTasks;
+    }
+
+    private static boolean isAwaitingReply(CurrentUser actor, WbQuestionThread question) {
+        return Objects.equals(question.getAssigneeId(), actor.userId())
+            && List.of("OPEN", "REOPENED", "PARTIAL").contains(question.getStatus());
+    }
+
     private Snapshot snapshot(CurrentUser actor) {
         return new Snapshot(actor, store, messageQuery, userDirectory);
     }
@@ -560,6 +879,16 @@ public class WorkbenchReadModel {
             }
         }
         return latest;
+    }
+
+    private static OffsetDateTime later(OffsetDateTime current, OffsetDateTime candidate) {
+        if (current == null) {
+            return candidate;
+        }
+        if (candidate == null) {
+            return current;
+        }
+        return candidate.isAfter(current) ? candidate : current;
     }
 
     private static String questionNextStep(String status) {
@@ -585,8 +914,32 @@ public class WorkbenchReadModel {
         .thenComparing(r -> r.summary.itemType())
         .thenComparingLong(r -> r.summary.itemId());
 
+    private static final Comparator<QueryRow> QUERY_ROW_ORDER = Comparator
+        .comparing((QueryRow r) -> r.pending, Comparator.reverseOrder())
+        .thenComparing(r -> r.related, Comparator.reverseOrder())
+        .thenComparing(r -> r.evidenceTime, Comparator.nullsLast(Comparator.reverseOrder()))
+        .thenComparing(r -> r.fact.type())
+        .thenComparingLong(r -> r.fact.id());
+
     private record Row(WorkbenchDtos.EventSummary summary, boolean related, boolean pending,
-                       String searchText) {}
+                       String searchText, String candidateSearchText) {}
+
+    private record QueryRow(WorkbenchQueryService.Fact fact, boolean related, boolean pending,
+                            OffsetDateTime evidenceTime, String searchText,
+                            boolean quickAwaitingReply, boolean quickMyTasks) {}
+
+    private static final Comparator<WbQuestionThread> QUESTION_ORDER = Comparator
+        .comparing(WbQuestionThread::getAskedAt,
+            Comparator.nullsLast(Comparator.reverseOrder()))
+        .thenComparing(WbQuestionThread::getId, Comparator.reverseOrder());
+
+    private static final Comparator<WbTask> TASK_ORDER =
+        Comparator.comparing(WbTask::getId).reversed();
+
+    private static final Comparator<WbQuestionReply> REPLY_ORDER = Comparator
+        .comparing(WbQuestionReply::getCreatedAt,
+            Comparator.nullsLast(Comparator.naturalOrder()))
+        .thenComparing(WbQuestionReply::getId, Comparator.nullsLast(Comparator.naturalOrder()));
 
     private static final class SearchText {
         private final StringBuilder builder = new StringBuilder();
@@ -710,7 +1063,8 @@ public class WorkbenchReadModel {
                     result.add(reply);
                 }
             }
-            return result;
+            result.sort(REPLY_ORDER);
+            return List.copyOf(result);
         }
 
         List<WbQuestionReply> allVisibleRepliesOf(List<WbQuestionThread> questionList) {
@@ -754,6 +1108,55 @@ public class WorkbenchReadModel {
             return tasks.values().stream()
                 .filter(task -> Objects.equals(task.getEventId(), eventId))
                 .toList();
+        }
+
+        List<WbQuestionThread> visibleQuestionsForEvent(long eventId) {
+            return attachedQuestions(eventId).stream()
+                .filter(this::questionVisible)
+                .sorted(QUESTION_ORDER)
+                .toList();
+        }
+
+        List<WbTask> visibleTasksForEvent(long eventId) {
+            return attachedTasks(eventId).stream()
+                .filter(this::taskVisible)
+                .sorted(TASK_ORDER)
+                .toList();
+        }
+
+        List<WbQuestionThread> awaitingReply(List<WbQuestionThread> questionList) {
+            return questionList.stream()
+                .filter(question -> isAwaitingReply(actor, question))
+                .toList();
+        }
+
+        OffsetDateTime eventUpdatedAt(WbEvent event) {
+            OffsetDateTime latest = later(WorkbenchSupport.toOffset(event.getUpdatedAt()),
+                WorkbenchSupport.toOffset(event.getCreatedAt()));
+            for (WbEventEvidence evidence : evidenceByEvent.getOrDefault(event.getId(), List.of())) {
+                MessageQuery.Message message = visibleMessages.get(evidence.getMessageId());
+                if (message != null) {
+                    latest = later(latest, message.sentAt());
+                }
+            }
+            for (WbQuestionThread question : visibleQuestionsForEvent(event.getId())) {
+                latest = later(latest, WorkbenchSupport.toOffset(question.getAskedAt()));
+                latest = later(latest, WorkbenchSupport.toOffset(question.getCreatedAt()));
+                latest = later(latest, WorkbenchSupport.toOffset(question.getResolvedAt()));
+                for (WbQuestionReply reply : visibleReplies(question)) {
+                    latest = later(latest, WorkbenchSupport.toOffset(reply.getCreatedAt()));
+                    MessageQuery.Message message = visibleMessages.get(reply.getMessageId());
+                    if (message != null) {
+                        latest = later(latest, message.sentAt());
+                    }
+                }
+            }
+            for (WbTask task : visibleTasksForEvent(event.getId())) {
+                latest = later(latest, WorkbenchSupport.toOffset(task.getUpdatedAt()));
+                latest = later(latest, WorkbenchSupport.toOffset(task.getCompletedAt()));
+                latest = later(latest, WorkbenchSupport.toOffset(task.getCreatedAt()));
+            }
+            return latest;
         }
 
         boolean taskVisible(WbTask task) {
@@ -822,6 +1225,31 @@ public class WorkbenchReadModel {
                     continue;
                 }
                 if (latest == null || compareOrder(evidence, latest) > 0) {
+                    latest = evidence;
+                }
+            }
+            return latest;
+        }
+
+        WbEventEvidence primarySourceEvidence(WbEvent event) {
+            WbEventEvidence normal = latestNormalEvidence(event);
+            if (normal != null) {
+                return normal;
+            }
+            WbEventEvidence latest = null;
+            for (WbEventEvidence evidence : evidenceByEvent.getOrDefault(event.getId(), List.of())) {
+                MessageQuery.Message message = visibleMessages.get(evidence.getMessageId());
+                if (message == null) {
+                    continue;
+                }
+                if (latest == null) {
+                    latest = evidence;
+                    continue;
+                }
+                MessageQuery.Message current = visibleMessages.get(latest.getMessageId());
+                if (current == null || message.sentAt().isAfter(current.sentAt())
+                    || (message.sentAt().isEqual(current.sentAt())
+                        && evidence.getMessageId() > latest.getMessageId())) {
                     latest = evidence;
                 }
             }

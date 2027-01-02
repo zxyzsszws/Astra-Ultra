@@ -38,6 +38,7 @@ public final class InMemoryWorkbenchStore implements WorkbenchStore {
     private long nextTaskId = 1;
     private long nextTaskSourceId = 1;
     private long nextTodoId = 1;
+    private State staleReplayView;
 
     private InMemoryWorkbenchStore() {
     }
@@ -177,7 +178,9 @@ public final class InMemoryWorkbenchStore implements WorkbenchStore {
 
     @Override
     public List<WbQuestionThread> listQuestions() {
-        return copyList(questions.values(), Comparator
+        Map<Long, WbQuestionThread> current = staleReplayView == null
+            ? questions : staleReplayView.questions;
+        return copyList(current.values(), Comparator
             .comparing(WbQuestionThread::getAskedAt, Comparator.nullsLast(Comparator.reverseOrder()))
             .thenComparing(WbQuestionThread::getId, Comparator.reverseOrder()));
     }
@@ -238,13 +241,21 @@ public final class InMemoryWorkbenchStore implements WorkbenchStore {
 
     @Override
     public List<WbQuestionReply> listQuestionReplies() {
-        return copyList(replies.values(), Comparator
+        Map<Long, WbQuestionReply> current = staleReplayView == null
+            ? replies : staleReplayView.replies;
+        return copyList(current.values(), Comparator
             .comparing(WbQuestionReply::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()))
             .thenComparing(WbQuestionReply::getId, Comparator.reverseOrder()));
     }
 
     @Override
     public Optional<WbQuestionReply> findQuestionReplyByMessage(long messageId) {
+        Map<Long, WbQuestionReply> current = staleReplayView == null ? replies : staleReplayView.replies;
+        return current.values().stream().filter(row -> row.getMessageId() == messageId).findFirst();
+    }
+
+    @Override
+    public Optional<WbQuestionReply> findQuestionReplyByMessageForShare(long messageId) {
         return replies.values().stream().filter(row -> row.getMessageId() == messageId).findFirst();
     }
 
@@ -254,6 +265,11 @@ public final class InMemoryWorkbenchStore implements WorkbenchStore {
             reply.setId(nextReplyId++);
         }
         replies.put(reply.getId(), reply);
+    }
+
+    @Override
+    public Optional<WbQuestionThread> findQuestionForShare(long questionId) {
+        return Optional.ofNullable(questions.get(questionId));
     }
 
     @Override
@@ -413,6 +429,15 @@ public final class InMemoryWorkbenchStore implements WorkbenchStore {
             new LinkedHashMap<>(replies), new LinkedHashMap<>(tasks), new LinkedHashMap<>(taskSources),
             new LinkedHashMap<>(todos), nextEvidenceId, nextQuestionId, nextSourceId, nextReplyId,
             nextTaskId, nextTaskSourceId, nextTodoId);
+    }
+
+    /** Simulates the older REPEATABLE-READ snapshot on ordinary reads only; FOR SHARE stays current. */
+    public void useStaleReplayView(State state) {
+        staleReplayView = state;
+    }
+
+    public void clearStaleReplayView() {
+        staleReplayView = null;
     }
 
     public void restore(State state) {

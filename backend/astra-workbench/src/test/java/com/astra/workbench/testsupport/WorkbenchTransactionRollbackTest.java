@@ -10,6 +10,7 @@ import com.astra.workbench.query.WorkbenchReadModel;
 import com.astra.workbench.query.WorkbenchSupport;
 import com.astra.workbench.question.QuestionCommandServiceImpl;
 import com.astra.workbench.reply.WorkbenchReplyService;
+import com.astra.workbench.store.entity.WbQuestionThread;
 import com.astra.workbench.store.entity.WbTask;
 import com.astra.workbench.task.TaskCommandServiceImpl;
 import com.astra.workbench.todo.PersonalTodoService;
@@ -151,6 +152,53 @@ class WorkbenchTransactionRollbackTest {
             "req_rollback");
         assertThat(todo.id()).isEqualTo(1L);
         assertThat(store.listPersonalTodosByUser(8L)).hasSize(1);
+        assertThat(audit.entries()).hasSize(1);
+    }
+
+    @Test
+    void crossSessionReplyRollbackLeavesMessageOtherQuestionAndReplyBindingUntouched() {
+        CurrentUser u008 = seed.user(8);
+        WbQuestionThread other = new WbQuestionThread();
+        other.setId(902L);
+        other.setCode("Q-902");
+        other.setEventId(2L);
+        other.setTitle("同事件第二个问题");
+        other.setQuestionText("回滚时不能改动其他问题。");
+        other.setAskedBy(11L);
+        other.setAskedAt(LocalDateTime.parse("2026-12-29T09:00:00"));
+        other.setSourceConversationId(4L);
+        other.setAnchorMessageId(803L);
+        other.setAssigneeId(8L);
+        other.setStatus("OPEN");
+        other.setKind("咨询");
+        other.setTopic("");
+        other.setVerifySummary("");
+        other.setCreatedAt(LocalDateTime.parse("2026-12-29T09:00:00"));
+        other.setUpdatedAt(LocalDateTime.parse("2026-12-29T09:00:00"));
+        store.putQuestion(other);
+        store.putQuestionSource(902L, 803L, 0);
+
+        audit.failWith(new IllegalStateException("模拟审计写入失败"));
+        assertThatThrownBy(() -> replyService.reply(u008,
+            new WorkbenchDtos.ReplyRequest(1L, 20L, "跨会话回滚测试", null, List.of(814L)),
+            "rollback-cross-session", "req_rollback"))
+            .isInstanceOf(IllegalStateException.class);
+
+        assertThat(seed.messages()).hasSize(11);
+        assertThat(store.listQuestionReplies()).isEmpty();
+        assertThat(store.findQuestion(20L).orElseThrow().getStatus()).isEqualTo("OPEN");
+        assertThat(store.findQuestion(902L).orElseThrow().getStatus()).isEqualTo("OPEN");
+        assertThat(audit.entries()).isEmpty();
+        assertThat(messageCommand.clientKeyBindings()).isEmpty();
+
+        audit.clearFailure();
+        WorkbenchDtos.ReplyResultDto result = replyService.reply(u008,
+            new WorkbenchDtos.ReplyRequest(1L, 20L, "跨会话回滚测试", null, List.of(814L)),
+            "rollback-cross-session", "req_rollback");
+        assertThat(result.message().conversationId()).isEqualTo(1L);
+        assertThat(store.findQuestion(20L).orElseThrow().getStatus()).isEqualTo("REPLIED");
+        assertThat(store.findQuestion(902L).orElseThrow().getStatus()).isEqualTo("OPEN");
+        assertThat(store.listQuestionReplies()).hasSize(1);
         assertThat(audit.entries()).hasSize(1);
     }
 

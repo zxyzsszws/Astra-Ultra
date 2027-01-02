@@ -10,6 +10,7 @@ import com.astra.workbench.todo.PersonalTodoService;
 import com.astra.workbench.web.dto.WorkbenchDtos;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -42,13 +43,35 @@ public class WorkbenchController {
     @GetMapping("/events")
     public ApiResponse<WorkbenchDtos.EventPage> listEvents(
         @RequestParam(defaultValue = "mine") String filter,
+        @RequestParam(required = false) String quickFilter,
         @RequestParam(required = false) String q,
         @RequestParam(defaultValue = "1") int page,
         @RequestParam(defaultValue = "20") int pageSize,
         HttpServletRequest request) {
         CurrentUser actor = currentUsers.requireCurrent();
         return ApiResponse.ok(requestId(request),
-            readModel.listEvents(actor, filter, q, page, pageSize));
+            readModel.listEvents(actor, filter, quickFilter, q, page, pageSize));
+    }
+
+    @GetMapping("/candidates")
+    public ApiResponse<WorkbenchDtos.CandidatePage> listCandidates(
+        @RequestParam(required = false) String type,
+        @RequestParam(required = false) String q,
+        @RequestParam(defaultValue = "1") int page,
+        @RequestParam(defaultValue = "20") int pageSize,
+        HttpServletRequest request) {
+        CurrentUser actor = currentUsers.requireCurrent();
+        return ApiResponse.ok(requestId(request),
+            readModel.listCandidates(actor, type, q, page, pageSize));
+    }
+
+    @GetMapping("/events/overviews")
+    public ApiResponse<List<WorkbenchDtos.EventOverview>> listEventOverviews(
+        @RequestParam(required = false) List<Long> eventIds,
+        HttpServletRequest request) {
+        CurrentUser actor = currentUsers.requireCurrent();
+        return ApiResponse.ok(requestId(request),
+            readModel.listEventOverviews(actor, eventIds));
     }
 
     @GetMapping("/items/{itemType}/{itemId}")
