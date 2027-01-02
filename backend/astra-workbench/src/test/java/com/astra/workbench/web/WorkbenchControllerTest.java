@@ -35,9 +35,12 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -52,6 +55,10 @@ class WorkbenchControllerTest {
 
     @BeforeEach
     void setUp() {
+        mvc = mockMvcFor(8);
+    }
+
+    private MockMvc mockMvcFor(long userId) {
         seed = SeedFixture.seedSample();
         store = InMemoryWorkbenchStore.fromSeed(seed);
         InMemoryMessageQuery messages = new InMemoryMessageQuery(seed);
@@ -64,14 +71,14 @@ class WorkbenchControllerTest {
         WorkbenchReplyService replyService = new WorkbenchReplyService(store, readModel, messages,
             conversations, command, audit, clock);
         PersonalTodoService todoService = new PersonalTodoService(store, readModel, audit, clock);
-        CurrentUserProvider currentUsers = new InMemoryCurrentUserProvider(seed, seed.user(8));
+        CurrentUserProvider currentUsers = new InMemoryCurrentUserProvider(seed, seed.user(userId));
         WorkbenchController controller = new WorkbenchController(readModel, replyService, todoService,
             currentUsers);
         JsonMapper mapper = JsonMapper.builder()
             .addModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
             .build();
-        mvc = MockMvcBuilders.standaloneSetup(controller)
+        return MockMvcBuilders.standaloneSetup(controller)
             .setControllerAdvice(new TestAdvice())
             .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
             .build();
@@ -226,26 +233,6 @@ class WorkbenchControllerTest {
             .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
         mvc.perform(get("/api/workbench/candidates")
-                .param("type", "EVENT").param("q", "YS-1102")
-                .param("page", "1").param("pageSize", "20").requestAttr("requestId", "req_mvc"))
-            .andExpect(status().isOk())
-            .andExpect(jsonPath("$.data.total").value(1))
-            .andExpect(jsonPath("$.data.items[0].type").value("EVENT"))
-            .andExpect(jsonPath("$.data.items[0].id").value(2))
-            .andExpect(jsonPath("$.data.items[0].code").value("YS-1102"))
-            .andExpect(jsonPath("$.data.items[0].label").value("高新区产业园三条专线中断"))
-            .andExpect(jsonPath("$.data.items[0].eventId").value(nullValue()));
-
-        mvc.perform(get("/api/workbench/candidates")
-                .param("type", "QUESTION").param("q", "Q-901")
-                .param("page", "1").param("pageSize", "20").requestAttr("requestId", "req_mvc"))
-            .andExpect(status().isOk())
-            .andExpect(jsonPath("$.data.total").value(1))
-            .andExpect(jsonPath("$.data.items[0].type").value("QUESTION"))
-            .andExpect(jsonPath("$.data.items[0].id").value(901))
-            .andExpect(jsonPath("$.data.items[0].eventId").value(nullValue()));
-
-        mvc.perform(get("/api/workbench/candidates")
                 .param("page", "1").param("pageSize", "20").requestAttr("requestId", "req_mvc"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
@@ -268,6 +255,66 @@ class WorkbenchControllerTest {
                 .param("eventIds", "2,2").requestAttr("requestId", "req_mvc"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "EVENT, YS-1102, 2, 高新区产业园三条专线中断,",
+        "QUESTION, Q-101, 20, 三条专线复测是否完成, 2",
+        "QUESTION, Q-105, 24, 监控日报与明细条数不一致,",
+        "QUESTION, Q-901, 901, 构造样例：父事件不可见的问题单,"
+    })
+    void candidateResponsesOmitAbsentFieldsAndKeepVisibleParent(String type, String code, int id,
+                                                                String label, Integer eventId) throws Exception {
+        ResultActions response = mvc.perform(get("/api/workbench/candidates")
+                .param("type", type).param("q", code).param("page", "1").param("pageSize", "1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.code").value("OK"))
+            .andExpect(jsonPath("$.data.page").value(1))
+            .andExpect(jsonPath("$.data.pageSize").value(1))
+            .andExpect(jsonPath("$.data.total").value(1))
+            .andExpect(jsonPath("$.data.items", hasSize(1)))
+            .andExpect(jsonPath("$.data.items[0].type").value(type))
+            .andExpect(jsonPath("$.data.items[0].id").value(id))
+            .andExpect(jsonPath("$.data.items[0].code").value(code))
+            .andExpect(jsonPath("$.data.items[0].label").value(label))
+            .andExpect(jsonPath("$.data.items[0].conversationId").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.data.items[0].conversationName").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.data.items[0].senderName").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.data.items[0].sentAt").doesNotHaveJsonPath());
+        if (eventId == null) {
+            response.andExpect(jsonPath("$.data.items[0].eventId").doesNotHaveJsonPath());
+        } else {
+            response.andExpect(jsonPath("$.data.items[0].eventId").value(eventId));
+        }
+    }
+
+    @Test
+    void candidateEmptyPageKeepsTotal() throws Exception {
+        mvc.perform(get("/api/workbench/candidates")
+                .param("type", "QUESTION").param("q", "Q-101").param("page", "2").param("pageSize", "1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.items", hasSize(0)))
+            .andExpect(jsonPath("$.data.page").value(2))
+            .andExpect(jsonPath("$.data.pageSize").value(1))
+            .andExpect(jsonPath("$.data.total").value(1));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"EVENT, YS-901", "QUESTION, Q-104"})
+    void candidateSearchDoesNotExposeNonMemberItems(String type, String code) throws Exception {
+        mvc.perform(get("/api/workbench/candidates").param("type", type).param("q", code))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.items", hasSize(0)))
+            .andExpect(jsonPath("$.data.total").value(0));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"21, EVENT", "19, QUESTION"})
+    void candidateSearchRejectsAdminAndDisabledAccounts(long actorId, String type) throws Exception {
+        mockMvcFor(actorId).perform(get("/api/workbench/candidates").param("type", type))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 
     private void addTask(long id, String code, long ownerId, String status, long sourceMessageId) {

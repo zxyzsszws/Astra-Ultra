@@ -1,5 +1,6 @@
 package com.astra.workbench.web.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -26,9 +27,12 @@ public final class WorkbenchDtos {
 
     public record EventPage(List<EventSummary> items, int page, int pageSize, long total, Counts counts) {}
 
-    public record CandidateItem(String type, long id, String code, String label, Long eventId,
-                                Long conversationId, String conversationName, String senderName,
-                                OffsetDateTime sentAt) {}
+    public record CandidateItem(String type, long id, String code, String label,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) Long eventId,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) Long conversationId,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) String conversationName,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) String senderName,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) OffsetDateTime sentAt) {}
 
     public record CandidatePage(List<CandidateItem> items, int page, int pageSize, long total) {}
 
