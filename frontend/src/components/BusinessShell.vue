@@ -202,6 +202,11 @@ watch(() => route.fullPath, (path, previous) => {
   .tabs:has(:nth-child(7)) .tab:not(.selected) .close {display:none}
   .tabs:has(:nth-child(7)) .tab {flex:1 1 0; min-width:0}
 }
+@container business (max-width: 460px) {
+  .tabs:has(> :nth-child(4)) .tab [role=tab] svg {display:none}
+  .tabs:has(> :nth-child(4)):not(:has(> :nth-child(5))) {flex:1}
+  .tabs:has(> :nth-child(4)):not(:has(> :nth-child(5))) .tab:not(:first-child) {flex:1 1 0}
+}
 @media(min-width:1024px) {
   .collapsed {grid-template-columns:100%}
   .collapsed .business {display:none}

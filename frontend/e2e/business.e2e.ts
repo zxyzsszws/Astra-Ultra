@@ -559,11 +559,9 @@ for (const width of [1440, 1024]) {
       } satisfies S['MessagePage']
       return route.fulfill({ json: ok(data) })
     })
-    await page.goto('/login')
-    await page.locator('#account').fill(currentUser.account)
-    await page.locator('#password').fill(syntheticPassword)
-    await page.locator('#password').press('Enter')
-    await expect(page).toHaveURL(/\/messages$/)
+    // The default /messages page also opens a stream. Start directly in the
+    // target room so navigation cannot consume the one-shot SSE fixture.
+    await page.addInitScript(token => sessionStorage.setItem('astra.session.token', token), syntheticToken)
     await page.goto('/messages?cid=4')
     await expect(page.getByText(incoming.content, { exact: true })).toHaveCount(1)
     expect(cursors).toEqual(['3'])
@@ -644,11 +642,9 @@ for (const width of [1440, 1024]) {
       return fail(route, 409, 'CONFLICT')
     })
 
-    await page.goto('/login')
-    await page.locator('#account').fill(currentUser.account)
-    await page.locator('#password').fill(syntheticPassword)
-    await page.locator('#password').press('Enter')
-    await expect(page).toHaveURL(/\/messages$/)
+    // The default /messages page also opens a stream. Start directly in the
+    // target room so navigation cannot consume the one-shot SSE fixture.
+    await page.addInitScript(token => sessionStorage.setItem('astra.session.token', token), syntheticToken)
     await page.goto('/messages?cid=4')
 
     await expect(page.getByText(initial[0].content, { exact: true })).toHaveCount(1)

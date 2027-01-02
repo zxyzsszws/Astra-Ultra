@@ -137,10 +137,11 @@ try {
   const adminOnly = args.length > 0 && args.every((name) => adminFlows.includes(name))
   await login(adminOnly ? 'LIVE013' : 'LIVE011')
   for (const name of args.length ? args : ['chat', 'workbench', 'agent']) {
-    if (!adminOnly && !['chat', 'workbench', 'agent'].includes(name))
+    if (!adminOnly && !['chat', 'workbench', 'agent', 'tabs', 'reply', 'filters'].includes(name))
       throw new Error('Run admin or m4extra separately')
     if (name === 'agent') await configure()
-    const flow = await import('./' + name + '.mjs')
+    const prefix = ['tabs', 'reply', 'filters'].includes(name) ? 'iter3-' : ''
+    const flow = await import('./' + prefix + name + '.mjs')
     try {
       await flow[name]({ page, expect, snap, sql, ids, login, password, baseURL, width })
     } finally {

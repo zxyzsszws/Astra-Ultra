@@ -96,6 +96,17 @@ function resolveWith<T>(value: T) {
 }
 
 describe('Agent REST client', () => {
+  it.each(['EVENT', 'QUESTION'] as const)('normalizes nullable optional fields on real %s candidates', async type => {
+    const item = { type, id: 7, code: 'C7', label: '复测', ...(type === 'QUESTION' ? { eventId: 2 } : {}) }
+    const response = { page: 1, pageSize: 10, total: 1, items: [item] }
+    resolveWith({ ...response, items: [{
+      eventId: null, conversationId: null, conversationName: null, senderName: null, sentAt: null, ...item,
+    }] })
+    await expect(agentApi.workbenchCandidates('jwt-token', { type })).resolves.toStrictEqual(response)
+    expect(isCandidatePage({ ...response, items: [{ ...item, label: null }] })).toBe(false)
+    expect(isCandidatePage({ ...response, items: [{ ...item, eventId: -1 }] })).toBe(false)
+  })
+
   it('loads the active run, mixed candidates, and event overviews through the Agent client', async () => {
     const signal = new AbortController().signal
     resolveWith(run)

@@ -626,6 +626,19 @@ export function candidates(
   )
 }
 
+// Workbench serializes unused optional fields as null. Strip only those
+// fields on this response before applying the shared strict candidate guard.
+function normalizeWorkbenchPage(value: unknown): value is CandidatePage {
+  if (!isRecord(value) || !Array.isArray(value.items)) return false
+  for (const item of value.items) {
+    if (!isRecord(item) || (item.type !== 'EVENT' && item.type !== 'QUESTION')) return false
+    for (const key of ['eventId', 'conversationId', 'conversationName', 'senderName', 'sentAt']) {
+      if (item[key] === null) delete item[key]
+    }
+  }
+  return isCandidatePage(value)
+}
+
 export function workbenchCandidates(
   token: string,
   params: WorkbenchCandidateQuery,
@@ -639,7 +652,7 @@ export function workbenchCandidates(
       params,
       signal,
     },
-    isCandidatePage,
+    normalizeWorkbenchPage,
   )
 }
 
