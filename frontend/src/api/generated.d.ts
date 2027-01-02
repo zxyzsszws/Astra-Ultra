@@ -573,7 +573,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 账号列表与统计（仅系统管理员） */
+        /**
+         * 账号列表与统计（仅系统管理员）
+         * @description 部门、角色、状态及关键词取交集后分页。total 为命中数，stats 和 departmentOptions 均不受筛选或分页影响。
+         */
         get: operations["listAdminUsers"];
         put?: never;
         post?: never;
@@ -1681,6 +1684,7 @@ export interface components {
             name: string;
             description?: string;
             promptTemplate: string;
+            /** @description 显式空白名单表示不允许调用任何工具；不得回退到通用工具集。 */
             allowedTools: components["schemas"]["ToolName"][];
             enabled: boolean;
         };
@@ -1762,6 +1766,12 @@ export interface components {
         };
         AdminUserList: {
             stats: components["schemas"]["AdminUserStats"];
+            /** @description 新服务端始终返回全部账号（含停用）所属部门，按 id 去重、升序。兼容旧服务端省略；缺省时禁用部门筛选。 */
+            departmentOptions?: {
+                /** Format: int64 */
+                id: number;
+                name: string;
+            }[];
             items: components["schemas"]["AdminUser"][];
             page: number;
             pageSize: number;
@@ -2901,6 +2911,8 @@ export interface operations {
             query?: {
                 /** @description 人员查姓名/部门/岗位/角色/账号，群聊和会话查名称/编号/最近可见消息摘要，工作台查事件编号/标题/进展/问题编号与文本/任务编号与文本/相关人姓名/可见消息编号与摘要，审计查动作/摘要/请求号/目标。 */
                 q?: components["parameters"]["q"];
+                /** @description 精确匹配账号所属部门；省略表示全部，合法但无匹配返回空页。 */
+                departmentId?: number;
                 role?: components["schemas"]["Role"];
                 status?: components["schemas"]["AccountStatus"];
                 page?: components["parameters"]["page"];
@@ -2923,6 +2935,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };

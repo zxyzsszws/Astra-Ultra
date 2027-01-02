@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Astra API
-  version: 0.4.0
+  version: 0.4.1
   description: >
     Astra Iter 3 P0 与 #69 目标契约。实现状态见验收门禁；先升级 SSE 和历史读取端，再启用新字段。
     约定：除登录外的接口均需 Bearer JWT；同步接口统一响应包裹为
@@ -909,8 +909,13 @@ paths:
       operationId: listAdminUsers
       tags: [Admin]
       summary: 账号列表与统计（仅系统管理员）
+      description: 部门、角色、状态及关键词取交集后分页。total 为命中数，stats 和 departmentOptions 均不受筛选或分页影响。
       parameters:
         - $ref: '#/components/parameters/q'
+        - name: departmentId
+          in: query
+          description: 精确匹配账号所属部门；省略表示全部，合法但无匹配返回空页。
+          schema: {type: integer, format: int64, minimum: 1}
         - name: role
           in: query
           schema: {$ref: '#/components/schemas/Role'}
@@ -931,6 +936,7 @@ paths:
                     required: [data]
                     properties:
                       data: {$ref: '#/components/schemas/AdminUserList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
   /api/admin/users/{userId}/status:
@@ -2383,6 +2389,7 @@ components:
         promptTemplate: {type: string, minLength: 1, maxLength: 10000}
         allowedTools:
           type: array
+          description: 显式空白名单表示不允许调用任何工具；不得回退到通用工具集。
           minItems: 0
           uniqueItems: true
           items: {$ref: '#/components/schemas/ToolName'}
@@ -2452,6 +2459,16 @@ components:
       required: [stats, items, page, pageSize, total]
       properties:
         stats: {$ref: '#/components/schemas/AdminUserStats'}
+        departmentOptions:
+          type: array
+          description: 新服务端始终返回全部账号（含停用）所属部门，按 id 去重、升序。兼容旧服务端省略；缺省时禁用部门筛选。
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id: {type: integer, format: int64, minimum: 1}
+              name: {type: string, minLength: 1}
         items:
           type: array
           items: {$ref: '#/components/schemas/AdminUser'}

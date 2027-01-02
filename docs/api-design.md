@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | v0.4.0（#69 目标，交付进度见验收门禁） |
+| 版本 | v0.4.1（#69、#72 目标，交付进度见验收门禁） |
 | 日期 | 2027-01-02 |
 | 契约文件 | **`docs/openapi.yaml`**（OpenAPI 3.0.3） |
 | 输入 | `docs/requirements.md`、`docs/domain-model.md`、`docs/ui-design.md`、`docs/database-design.md`、`docs/technical-design.md` |
@@ -129,7 +129,7 @@
 
 | 方法与路径 | 说明 | 需求 |
 |---|---|---|
-| `GET /api/admin/users` | 账号列表/统计/搜索（q、role、status、分页） | FR-ADMIN-01 |
+| `GET /api/admin/users` | 账号列表/统计/搜索（q、departmentId、role、status、分页） | FR-ADMIN-01 |
 | `PATCH /api/admin/users/{userId}/status` | 启用/停用账号（内置管理员不可停用） | FR-ADMIN-01、FR-AUTH-03/05 |
 | `PATCH /api/admin/users/{userId}/role` | 修改角色（不能移除最后一个 ADMIN） | FR-ADMIN-01 |
 | `GET /api/admin/skills` | Skill 列表 | FR-ADMIN-02 |
@@ -143,7 +143,10 @@
 
 ---
 
-### 2.7 调用约定（OpenAPI 0.4.0）
+### 2.7 调用约定（OpenAPI 0.4.1）
+
+- [#72](https://github.com/zxyzsszws/Astra-Ultra/issues/72)：仅 ADMIN 查询账号。先按正整数 `departmentId` 精确匹配，与其他条件取交集，再计数和分页；非法值 400，合法无命中 200 空页。`total` 为命中数；`stats` 仍为全量。每页含相同的 `departmentOptions`（所有账号所属部门，含停用，按 id 去重升序，仅 id/name；无部门时 `[]`）。不增加通讯录权限。先部署 core，再启用前端；缺字段的旧响应禁用部门选择，若已选条件在切换版本后无法兑现则提示重置，不能展示成筛选成功。
+- Skill 更新沿用 `SkillUpsertRequest`。必须显式传 `allowedTools`，空数组保留为零授权，不得解释为未指定 Skill；存量授权不随工具注册自动增长。编辑历史长值不得截断。
 
 - 候选复用 `q/page/pageSize`，先裁剪权限再分页、计数。会话用原 `listConversations`；消息正文检索由 Core 完成。定位即使命中缓存也要重新请求 `GET /api/messages/{messageId}`。稳定摘要分页只在 Java 公开端口提供。
 - 快捷筛选与分类、关键词取交集。`counts` 在分类和分页前计算，同一事件只占一行。`matchedQuestionIds`、`matchedTaskIds` 只控制导航，与刚取回的可见 ID 取交集；数据变化时刷新。就地答复固定当前问题 ID，禁止由筛选覆盖。现行详情无普通发送，兼容旧调用时省略 `questionId` 仍不改状态。
