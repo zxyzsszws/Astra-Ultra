@@ -49,7 +49,7 @@ onBeforeUnmount(() => controller?.abort())
         :to="
           item.eventId === null
             ? '/work/question/' + item.id
-            : { path: '/work/event/' + item.eventId, query: { issue: item.id } }
+            : { path: '/work/event/' + item.eventId, query: { questions: String(item.id) } }
         "
       >
         <span :title="item.title">{{ item.title }}</span

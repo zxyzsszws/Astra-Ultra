@@ -58,6 +58,7 @@ for (const width of [1440, 1024]) {
           skillUpdateFailures -= 1
           return fail(400, 'BAD_REQUEST', '服务端校验失败')
         }
+        expect(req.postDataJSON().allowedTools.sort()).toEqual(['analyze_event', 'query_workbench'])
         skill = { ...skill, ...req.postDataJSON() }
         return ok(skill)
       }
@@ -106,6 +107,9 @@ for (const width of [1440, 1024]) {
     await snap('skill-editor')
     await action('save-skill').click()
     await action('edit-skill').click()
+    await expect(page.locator('[data-modal="skill-editor"] input[type=checkbox][value]')).toHaveCount(6)
+    await expect(page.locator('[value=query_workbench]')).not.toBeChecked()
+    await page.locator('[value=query_workbench]').check()
     await page.locator('#skill-name').fill('园区进展')
     await page.locator('#skill-promptTemplate').fill('编辑失败后仍应保留的提示词草稿。')
     await action('save-skill').click()

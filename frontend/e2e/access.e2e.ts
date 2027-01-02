@@ -29,6 +29,8 @@ for (const width of [1440, 1024]) {
             user: profile,
             expiresAt: '2099-01-01T00:00:00Z',
           } satisfies S['LoginResult'])
+        if (path === '/api/agent/runs/active') return ok(null)
+        if (path === '/api/agent/sessions') return ok({items:[],page:1,pageSize:20,total:0})
         if (path === '/api/conversations')
           return ok({ items: [], page: 1, pageSize: 20, total: 0 } satisfies S['ConversationPage'])
         if (path === '/api/chat/stream') {

@@ -91,7 +91,7 @@ export async function workbench({ page, expect, snap, sql, ids }) {
   await page.getByRole('button', { name: '会话信息' }).click()
   const related = page.getByRole('region', { name: '相关事项' })
   await expect(related).toBeVisible()
-  const relatedEventLink = related.locator(`a[href*="/work/event/${eventId}"][href*="issue=${questionId}"]`)
+  const relatedEventLink = related.locator(`a[href*="/work/event/${eventId}"][href*="questions=${questionId}"]`)
   await expect(
     relatedEventLink,
     'conversation related item must link to the requested event/question',
@@ -126,12 +126,11 @@ export async function workbench({ page, expect, snap, sql, ids }) {
   ).toBeVisible({ timeout: 15_000 })
   await sourceButton.click()
 
-  const sourceDialog = page.locator('dialog.source-message-modal')
-  await expect(sourceDialog).toBeVisible()
-  await expect(sourceDialog.locator(`[data-message-id="${sourceMessageId}"].anchor`)).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/messages\\?.*messageId=${sourceMessageId}.*from=`))
   await snap('workbench-source-message')
-  await sourceDialog.getByRole('button', { name: '关闭消息原文' }).click()
-  await expect(sourceDialog).toBeHidden()
+  await page.goto(`/work/event/${eventId}?questions=${questionId}`)
+  await expect(page.locator('.work-detail')).toBeVisible()
+  await expect(page.locator('.work-detail')).toHaveAttribute('aria-busy', 'false')
 
   // Select the exact question and target conversation rather than relying on
   // the form's default, then cite the located source when it is available.

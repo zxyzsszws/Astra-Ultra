@@ -7,23 +7,6 @@
   scrollbar-color: var(--color-bg-scrollbar) transparent;
   scrollbar-width: thin;
 }
-.agent-entry {
-  background: var(--color-ai-soft);
-  border: 1px solid var(--color-ai-border);
-  color: var(--color-ai-hover);
-  padding: 0 var(--space-12);
-  min-height: 36px;
-  font-weight: 600;
-  gap: var(--space-6);
-  font-size: var(--font-size-13);
-}
-.agent-entry:hover {
-  background: var(--color-ai-soft-hover);
-}
-.agent-entry svg {
-  width: 16px;
-  height: 16px;
-}
 * {
   box-sizing: border-box;
 }

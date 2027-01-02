@@ -131,3 +131,25 @@ it('shows retryable error, search empty state, and supports keyboard category co
   expect(view.text()).toContain('没有匹配')
   expect(view.get('[data-filter="all"]').attributes('aria-pressed')).toBe('false')
 })
+
+it('sends quick filters and carries every matched question and task into the detail route', async () => {
+  const matched = { ...item, matchedQuestionIds: [7, 8], matchedTaskIds: [11] }
+  vi.mocked(worklistApi.listWorkbenchEvents).mockResolvedValue({ ...page, items: [matched] })
+  const { view, router } = await mountView()
+
+  await view.get('[data-quick-filter="awaitingReply"]').trigger('click')
+  await flushPromises()
+  expect(worklistApi.listWorkbenchEvents).toHaveBeenLastCalledWith(
+    'jwt-token',
+    { filter: 'mine', page: 1, pageSize: 6, quickFilter: 'awaitingReply' },
+    expect.any(AbortSignal),
+  )
+
+  await view.get('[data-item-id="2"]').trigger('keydown.enter')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toMatchObject({
+    quickFilter: 'awaitingReply',
+    questions: '7,8',
+    tasks: '11',
+  })
+})

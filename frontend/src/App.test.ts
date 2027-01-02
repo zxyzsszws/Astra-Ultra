@@ -10,6 +10,7 @@ import { createAppRouter } from './router'
 import { sessionKey } from './stores/auth'
 import { startChatStream } from './sse/chat'
 
+vi.mock('./components/AgentPanel.vue', () => ({ default: { template: '<div>Agent 工作区</div>' } }))
 vi.mock('./sse/chat', () => ({ startChatStream: vi.fn(() => ({ close: vi.fn(), done: Promise.resolve() })) }))
 
 vi.mock('./api/client', async (importOriginal) => ({
@@ -45,6 +46,7 @@ const item = {
   hasMention: false,
 } satisfies components['schemas']['ConversationSummary']
 const detail = {
+  canSend: true,
   id: 4,
   type: 'GROUP',
   code: 'C004',
@@ -139,8 +141,8 @@ it.each(['//outside.example', '/admin/users', '/login', 'https://outside.example
   async (redirect) => {
     await open('/login?redirect=' + encodeURIComponent(redirect))
     await submit()
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/work'))
-    expect(view.find('a[href="/messages"]').exists()).toBe(true)
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/messages'))
+    expect(view.find('[role=tab][aria-label="消息"]').exists()).toBe(true)
   },
 )
 
@@ -151,7 +153,7 @@ it('restores a session and isolates admin and business routes before fetching an
   expect(api.me).toHaveBeenCalledWith(login.token)
   expect(api.conversations).not.toHaveBeenCalled()
   expect(router.currentRoute.value.path).toBe('/403')
-  expect(view.find('a[href="/messages"]').exists()).toBe(false)
+  expect(view.find('[role=tab][aria-label="消息"]').exists()).toBe(false)
   await router.push('/admin')
   expect(router.currentRoute.value.path).toBe('/admin/users')
   expect(view.text()).toContain('用户与权限')
@@ -252,18 +254,18 @@ it('loads an off-page group link by numeric ID and shows the member list even if
   await open('/messages?cid=4')
   expect(view.text()).toContain('已载入消息记录')
   const actions = view.findAll('.room header button')
-  expect(actions.map(button => button.attributes('aria-label'))).toEqual(['AI 总结', '会话信息'])
+  expect(actions.map(button => button.attributes('aria-label'))).toEqual(['会话信息'])
   for (const action of actions) {
     expect(action.attributes('title')).toBe(action.attributes('aria-label'))
     expect(action.text()).toBe('')
     expect(action.find('svg[aria-hidden=true]').exists()).toBe(true)
   }
   await view.get('[aria-label="会话信息"]').trigger('click')
-  expect(actions[1].attributes('aria-expanded')).toBe('true')
+  expect(actions[0].attributes('aria-expanded')).toBe('true')
   expect(view.get('[role=dialog]').text()).toContain(user.name)
   await view.get('[role=dialog]').trigger('keydown', { key: 'Escape' })
   expect(view.find('[role=dialog]').exists()).toBe(false)
-  expect(document.activeElement).toBe(actions[1].element)
+  expect(document.activeElement).toBe(actions[0].element)
 })
 
 it('keeps members after related questions fail, then links to visible parents and standalone questions', async () => {
@@ -303,7 +305,7 @@ it('keeps members after related questions fail, then links to visible parents an
   fail = false
   await panel.get('[role=alert] button').trigger('click')
   await flushPromises()
-  expect(panel.get('a[href="/work/event/11?issue=7"]').text()).toContain(question.title)
+  expect(panel.get('a[href="/work/event/11?questions=7"]').text()).toContain(question.title)
   expect(panel.get('a[href="/work/question/8"]').text()).toContain('独立问题')
 })
 
@@ -365,7 +367,9 @@ it('handles disabled accounts on authenticated requests without leaking the prev
 
 it('restores the selected page and keeps its position when selecting a conversation', async () => {
   sessionStorage.setItem(sessionKey, login.token)
-  vi.mocked(api.conversations).mockResolvedValueOnce({ ...empty, page: 2, total: 21, items: [item] })
+  vi.mocked(api.conversations).mockImplementation(async (_, params) =>
+    params.page === 2 ? { ...empty, page: 2, total: 21, items: [item] } : empty,
+  )
   await open('/messages?page=2&cid=C004')
   expect(api.conversations).toHaveBeenCalledWith(
     login.token,
@@ -373,7 +377,7 @@ it('restores the selected page and keeps its position when selecting a conversat
     expect.any(AbortSignal),
   )
   expect(view.get('h2').text()).toBe(item.name)
-  await view.get('button[aria-pressed]').trigger('click')
+  await view.get('.rows button[aria-pressed]').trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.query).toMatchObject({ page: '2', cid: '4' })
 })

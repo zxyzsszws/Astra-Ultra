@@ -9,6 +9,7 @@ import { agentApi } from '../api/agent'
 import { ApiError } from '../api/client'
 import { streamAgent } from '../sse/agent'
 import type { components } from '../api/generated'
+import { beginSession, endSession, readState } from '../stores/sessionState'
 type S = components['schemas']
 vi.mock('../api/agent', () => ({
   agentApi: {
@@ -17,14 +18,14 @@ vi.mock('../api/agent', () => ({
     createSession: vi.fn(),
     start: vi.fn(),
     run: vi.fn(),
+    active: vi.fn(),
     cancel: vi.fn(),
-    decide: vi.fn(),
   },
 }))
 vi.mock('../sse/agent', () => ({ streamAgent: vi.fn() }))
 const at = '2026-12-29T10:00:00Z'
-const event = { type: 'EVENT' as const, id: 5, label: '@this 事件 A' }
-const initial = { content: '@this 复测进展', chips: [event] }
+const event = { type: 'EVENT' as const, id: 5, label: '事件 A' }
+const initial = { content: '复测进展', chips: [event] }
 const session = { id: 2, title: '复测进展', createdAt: at, updatedAt: at }
 const run = { id: 9, sessionId: 2, status: 'RUNNING', startedAt: at } satisfies S['AgentRunSummary']
 const trace = { runId: 9, createdAt: at }
@@ -59,7 +60,26 @@ beforeEach(() => {
 })
 afterEach(() => {
   scope.stop()
+  endSession()
   sessionStorage.clear()
+})
+
+it('recovers the server active run before choosing persisted history and scopes a draft to the account', async () => {
+  beginSession(1, 'FRONTLINE', true)
+  const emptyModel = scope.run(() => useAgentSession())!
+  api.active.mockResolvedValueOnce(run)
+  api.session.mockResolvedValueOnce({ session, messages: [], runs: [run], nextBeforeMessageId: null })
+  api.run.mockResolvedValueOnce({ run, traceEvents: [], toolCalls: [] })
+
+  await emptyModel.init()
+
+  expect(api.active).toHaveBeenCalledWith('synthetic', expect.any(AbortSignal))
+  expect(emptyModel.current.value?.id).toBe(session.id)
+  expect(emptyModel.active.value?.run.id).toBe(run.id)
+  expect(readState('agent:session', 0)).toBe(session.id)
+  emptyModel.draft.value.content = '只保存草稿，不保存回答'
+  await flushPromises()
+  expect(readState('agent:draft:2', { content: '', chips: [] })).toMatchObject({ content: '只保存草稿，不保存回答' })
 })
 it('sends only structured IDs, blocks double submit, keeps one copy of each seq and retries with original context', async () => {
   await Promise.all([model.send(), model.send()])
@@ -101,89 +121,18 @@ it('preserves partial output and stops SSE after a server-confirmed cancellation
   expect(model.active.value).toBeUndefined()
   expect(model.runs.value[9].traceEvents).toHaveLength(1)
 })
-it('rejects only the current approval, once, then reconciles the authoritative run', async () => {
+it('refreshes once after the editable approval reports a decision, and purges a revoked run', async () => {
   await model.send()
   push(approval)
-  api.decide.mockResolvedValue({
-    approvalId: 18,
-    toolCallId: 6,
-    decision: 'REJECTED',
-    toolStatus: 'REJECTED',
-    decidedAt: at,
-    expiresAt: approval.payload.expiresAt,
-  })
-  api.run.mockResolvedValue({ run: { ...run, status: 'SUCCEEDED' }, traceEvents: [], toolCalls: [] })
-  await model.decide(19, true)
-  expect(api.decide).not.toHaveBeenCalled()
-  await Promise.all([model.decide(18, false), model.decide(18, true)])
-  expect(api.decide).toHaveBeenCalledTimes(1)
-  expect(api.decide).toHaveBeenCalledWith('synthetic', 18, false, expect.any(AbortSignal))
-  expect(model.active.value).toBeUndefined()
-})
-it('reconciles an unknown approval result before another decision can be sent', async () => {
-  await model.send()
-  push(approval)
-  api.decide.mockRejectedValueOnce(new ApiError(409, 'APPROVAL_ALREADY_DECIDED'))
-  api.run.mockResolvedValueOnce({
-    run: { ...run, status: 'SUCCEEDED' },
-    traceEvents: [
-      approval,
-      {
-        ...trace,
-        type: 'approval_decided',
-        seq: 3,
-        payload: { approvalId: 18, decision: 'APPROVED', toolStatus: 'SUCCEEDED' },
-      },
-    ],
-    toolCalls: [],
-  })
-
-  await Promise.all([model.decide(18, true), model.decide(18, false)])
-
-  expect(api.decide).toHaveBeenCalledTimes(1)
-  expect(api.run).toHaveBeenCalledWith('synthetic', 9, expect.any(AbortSignal))
-  expect(model.active.value).toBeUndefined()
-  expect(model.warning.value).toContain('已经处理')
-})
-it('reconciles an approval transport failure before exposing the card again', async () => {
-  await model.send()
-  push(approval)
-  api.decide.mockRejectedValueOnce(new Error('transport'))
-  api.run.mockResolvedValueOnce({
-    run: { ...run, status: 'SUCCEEDED' },
-    traceEvents: [approval],
-    toolCalls: [],
-  })
-
-  await model.decide(18, true)
-
-  expect(api.decide).toHaveBeenCalledTimes(1)
-  expect(api.run).toHaveBeenCalledWith('synthetic', 9, expect.any(AbortSignal))
-  expect(model.active.value).toBeUndefined()
-  expect(model.warning.value).toContain('核实执行结果')
-})
-it('reconciles a forbidden approval decision and removes inaccessible run content', async () => {
-  await model.send()
-  push(approval)
-  api.decide.mockRejectedValueOnce(new ApiError(403, 'FORBIDDEN'))
+  expect(model.locked.value).toBe(true)
   api.run.mockRejectedValueOnce(new ApiError(403, 'FORBIDDEN'))
-
-  await model.decide(18, true)
-
-  expect(api.decide).toHaveBeenCalledTimes(1)
-  expect(api.run).toHaveBeenCalledWith('synthetic', 9, expect.any(AbortSignal))
-  expect(model.active.value).toBeUndefined()
-  expect(model.messages.value).toHaveLength(0)
+  await Promise.all([model.sync(), model.sync()])
+  expect(api.run).toHaveBeenCalledTimes(1)
+  expect(model.current.value).toBeUndefined()
+  expect(model.messages.value).toEqual([])
   expect(model.warning.value).toContain('无权')
 })
-it('never posts expired approval decisions and refreshes instead', async () => {
-  await model.send()
-  push({ ...approval, payload: { ...approval.payload, expiresAt: '2000-01-01T00:00:00Z' } })
-  api.run.mockResolvedValue({ run: { ...run, status: 'TIMEOUT' }, traceEvents: [], toolCalls: [] })
-  await model.decide(18, true)
-  expect(api.decide).not.toHaveBeenCalled()
-  expect(model.runs.value[9].run.status).toBe('TIMEOUT')
-})
+
 it('on network loss resumes at the server cursor without restarting the run', async () => {
   stream.mockRejectedValueOnce(new Error('transport'))
   await model.send()
@@ -302,7 +251,7 @@ it('restores paged history in order and isolates drafts between sessions', async
   await model.select(2)
   expect(model.draft.value.content).toBe('A 草稿')
 })
-it('does not submit on a session creation failure or after closing the dialog', async () => {
+it('does not submit on a session creation failure or after leaving the workspace', async () => {
   api.createSession.mockRejectedValueOnce(new ApiError(503))
   await model.send()
   expect(model.draft.value.content).toBe(initial.content)
@@ -310,4 +259,37 @@ it('does not submit on a session creation failure or after closing the dialog', 
   scope.stop()
   await sending
   expect(api.start).not.toHaveBeenCalled()
+})
+
+it('starts blank without listing history and reconciles a conflicting active run', async () => {
+  const panel = scope.run(() => useAgentSession())!
+  api.active.mockResolvedValueOnce(null).mockResolvedValueOnce(run)
+  await panel.init()
+  expect(api.sessions).not.toHaveBeenCalled()
+  expect(panel.current.value).toBeUndefined()
+  panel.draft.value.content = '继续分析'
+  api.start.mockRejectedValueOnce(new ApiError(409, 'AGENT_RUN_ACTIVE'))
+  api.session.mockResolvedValueOnce({ session, messages: [], runs: [run], nextBeforeMessageId: null })
+  api.run.mockResolvedValueOnce({ run, traceEvents: [], toolCalls: [] })
+  await panel.send()
+  expect(panel.active.value?.run.id).toBe(9)
+  expect(panel.locked.value).toBe(true)
+  expect(api.start).toHaveBeenCalledTimes(1)
+})
+
+it('retains explicit selections, persists removal on reload and sends the full empty list', async () => {
+  beginSession(1, 'FRONTLINE', true)
+  await model.send()
+  push({ ...trace, type:'run_finished',seq:2,payload:{ status:'SUCCEEDED' } })
+  expect(model.draft.value.chips).toHaveLength(1)
+  model.draft.value.chips = []
+  await flushPromises()
+  const panel = scope.run(() => useAgentSession())!
+  api.active.mockResolvedValueOnce(null)
+  api.session.mockResolvedValueOnce({ session: { ...session, contextRefs: [{type:'EVENT',id:5}] }, messages: [], runs: [], nextBeforeMessageId: null })
+  await panel.init()
+  expect(panel.draft.value.chips).toEqual([])
+  panel.draft.value.content = '其他问题'
+  await panel.send()
+  expect(api.start).toHaveBeenLastCalledWith('synthetic', 2, {content:'其他问题',contextRefs:[]}, expect.any(AbortSignal))
 })

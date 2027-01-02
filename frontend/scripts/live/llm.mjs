@@ -83,7 +83,29 @@ function responsePlan(body) {
   // Test-only probe: a Skill that allows only a read tool must still reject a
   // write-tool call chosen by the model.  The special marker makes this local
   // stub propose create_task even when the runtime did not offer that tool.
-  const forcedToolProbe = lastUserContent(messages).includes('M4越权演练')
+  const input = lastUserContent(messages)
+  const forcedToolProbe = input.includes('M4越权演练')
+  if (input.startsWith('{') && !body.tools?.length) {
+    const batch = JSON.parse(input)
+    if (['MAP', 'REDUCE'].includes(batch.phase) && batch.items?.length) {
+      const first = batch.items[0]
+      return { model, delayMs: 550, text: JSON.stringify({
+        summary: '现场已复测，等待核对结果。', sourceIds: [first.id ?? first.sourceIds[0]],
+      }) }
+    }
+  }
+  if (input.includes('联调摘要审批')) {
+    const calls = messages.filter(message => message.role === 'tool').length
+    if (!calls) return { model, toolCall: {
+      id: 'call_summary', name: 'summarize_conversation',
+      arguments: JSON.stringify({ conversationId: 4, range: 'ALL' }),
+    } }
+    if (calls === 1) return { model, toolCall: {
+      id: 'call_create', name: 'create_task',
+      arguments: JSON.stringify({ ...toolArguments, dueText: '2027-01-08' }),
+    } }
+    return { model, text: '联调审批流程已结束。' }
+  }
 
   // The first real Agent call proposes the one valid, visible seeded task.  Once Spring feeds the
   // approval result back as a tool transcript, the next call is a normal terminal answer.  This

@@ -46,6 +46,7 @@ const conversation = {
   memberCount: 12,
   lastMessage: null,
   hasMention: false,
+  canSend: true,
 } satisfies Schemas['ConversationSummary']
 
 const direct = {
@@ -123,7 +124,7 @@ const result = {
 let view: VueWrapper
 
 async function open(
-  options: { questionId?: number; useMockConversationPages?: boolean } = {},
+  options: { questionId?: number; useMockConversationPages?: boolean; detail?: Schemas['WorkbenchDetail'] } = {},
   replyDrafts = new Map(),
 ) {
   const pinia = createPinia()
@@ -135,7 +136,7 @@ async function open(
   }
   replyInWorkbench.mockResolvedValue(result)
   view = mount(WorkbenchReply, {
-    props: { detail, ...options },
+    props: { detail: options.detail ?? detail, ...options },
     global: { plugins: [pinia], provide: { replyDrafts } },
   })
   await flushPromises()
@@ -146,6 +147,7 @@ beforeEach(() => {
   createReplyIdempotencyKey.mockClear()
   conversations.mockReset()
   replyInWorkbench.mockReset()
+  vi.mocked(conversationDetail).mockReset()
 })
 
 afterEach(() => view?.unmount())
@@ -167,6 +169,7 @@ describe('WorkbenchReply', () => {
         name: '',
         members: [user, { ...user, id: 9, account: 'U009', name: '李敏' } as Schemas['UserSummary']],
         visibleMessageCount: 0,
+        canSend: true,
       })
     await open({ useMockConversationPages: true })
     expect(conversationDetail).not.toHaveBeenCalled()
@@ -260,6 +263,161 @@ describe('WorkbenchReply', () => {
     await view.get('button[aria-label="引用证据"]').trigger('click')
     expect(view.text()).toContain('MA000803')
     expect(view.text()).toContain('将关联问题 Q-101')
+  })
+
+  it('deduplicates multiple source messages from the same conversation before preselecting it', async () => {
+    const sameConversationDetail = {
+      ...detail,
+      sources: [
+        ...detail.sources,
+        { id: 804, code: 'MA000804', conversationId: 4 },
+      ],
+      questions: [{ ...question, sourceMessageIds: [803, 804] }],
+    } satisfies Schemas['WorkbenchDetail']
+
+    await open({ questionId: 20, detail: sameConversationDetail })
+
+    expect((view.get('select[aria-label="回复到"]').element as HTMLSelectElement).value).toBe('4')
+  })
+
+  it.each([
+    {
+      name: 'without a source',
+      detail: { ...detail, questions: [{ ...question, sourceMessageIds: [] }] },
+    },
+    {
+      name: 'with an unmapped source field',
+      detail: { ...detail, sources: [{ id: 803, code: 'MA000803' } as Schemas['SourceMessageRef'] & { conversationId?: number }] },
+    },
+    {
+      name: 'with sources from different conversations',
+      detail: {
+        ...detail,
+        sources: [
+          { id: 803, code: 'MA000803', conversationId: 4 },
+          { id: 804, code: 'MA000804', conversationId: 5 },
+        ],
+        questions: [{ ...question, sourceMessageIds: [803, 804] }],
+      },
+    },
+  ])('keeps the target empty and blocks both send paths when the source is $name', async ({ detail: ambiguousDetail }) => {
+    conversations.mockResolvedValue({
+      items: [{ ...direct, id: 5 }, conversation],
+      total: 2,
+      pageSize: 100,
+      page: 1,
+    })
+    await open({ questionId: 20, detail: ambiguousDetail })
+
+    expect((view.get('select[aria-label="回复到"]').element as HTMLSelectElement).value).toBe('')
+    expect(view.text()).toContain('请手动选择')
+    await view.get('textarea').setValue('来源不明确时不得发送')
+    await view.get('[type="submit"]').trigger('click')
+    await view.get('textarea').trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await flushPromises()
+
+    expect(replyInWorkbench).not.toHaveBeenCalled()
+  })
+
+  it('does not borrow an unrelated writable conversation when the unique source is read-only', async () => {
+    const readOnlySource = { ...conversation, id: 4, canSend: false }
+    const writableUnrelated = { ...direct, id: 5, canSend: true }
+    conversations.mockResolvedValue({ items: [readOnlySource, writableUnrelated], total: 2, pageSize: 100, page: 1 })
+
+    await open({ questionId: 20, detail, useMockConversationPages: true })
+
+    expect((view.get('select[aria-label="回复到"]').element as HTMLSelectElement).value).toBe('')
+    expect(view.text()).toContain('手动选择')
+    await view.get('textarea').setValue('只读来源不得自动改投')
+    await view.get('[type="submit"]').trigger('click')
+    expect(replyInWorkbench).not.toHaveBeenCalled()
+  })
+
+  it('uses the manually selected target for an ambiguous question', async () => {
+    const crossConversationDetail = {
+      ...detail,
+      sources: [
+        { id: 803, code: 'MA000803', conversationId: 4 },
+        { id: 804, code: 'MA000804', conversationId: 5 },
+      ],
+      questions: [{ ...question, sourceMessageIds: [803, 804] }],
+    } satisfies Schemas['WorkbenchDetail']
+    conversations.mockResolvedValue({ items: [{ ...direct, id: 5 }, conversation], total: 2, pageSize: 100, page: 1 })
+
+    await open({ questionId: 20, detail: crossConversationDetail })
+    await view.get('select[aria-label="回复到"]').setValue('5')
+    await view.get('textarea').setValue('手选目标后发送')
+    await view.get('[type="submit"]').trigger('click')
+    await flushPromises()
+
+    expect(replyInWorkbench).toHaveBeenCalledWith(
+      'jwt-token',
+      { targetConversationId: 5, questionId: 20, content: '手选目标后发送' },
+      'reply-key-test',
+    )
+  })
+
+  it('keeps a no-source draft body when the user chooses a target manually', async () => {
+    const noSourceDetail = { ...detail, questions: [{ ...question, sourceMessageIds: [] }] }
+    conversations.mockResolvedValue({ items: [{ ...direct, id: 5 }, conversation], total: 2, pageSize: 100, page: 1 })
+
+    await open({ questionId: 20, detail: noSourceDetail })
+    await view.get('textarea').setValue('先写好再选择会话')
+    await view.get('select[aria-label="回复到"]').setValue('5')
+
+    expect((view.get('textarea').element as HTMLTextAreaElement).value).toBe('先写好再选择会话')
+    await view.get('[type="submit"]').trigger('click')
+    await flushPromises()
+
+    expect(replyInWorkbench).toHaveBeenCalledWith(
+      'jwt-token',
+      { targetConversationId: 5, questionId: 20, content: '先写好再选择会话' },
+      'reply-key-test',
+    )
+  })
+
+  it('keeps ordinary event messages unbound and omits questionId after manual selection', async () => {
+    conversations.mockResolvedValue({ items: [{ ...direct, id: 5 }, conversation], total: 2, pageSize: 100, page: 1 })
+    await open({ detail })
+
+    expect((view.get('select[aria-label="回复到"]').element as HTMLSelectElement).value).toBe('')
+    await view.get('textarea').setValue('普通消息')
+    await view.get('[type="submit"]').trigger('click')
+    await view.get('textarea').trigger('keydown', { key: 'Enter', ctrlKey: true })
+    expect(replyInWorkbench).not.toHaveBeenCalled()
+
+    await view.get('select[aria-label="回复到"]').setValue('5')
+    await view.get('textarea').setValue('普通消息')
+    await view.get('[type="submit"]').trigger('click')
+    await flushPromises()
+
+    expect(replyInWorkbench).toHaveBeenCalledWith(
+      'jwt-token',
+      { targetConversationId: 5, content: '普通消息' },
+      'reply-key-test',
+    )
+  })
+
+  it('clears selected citations when the manually selected target changes', async () => {
+    const evidenceInOtherConversation = {
+      ...detail.evidence[0],
+      id: 2,
+      messageId: 804,
+      messageCode: 'MA000804',
+      conversationId: 5,
+      conversationName: direct.name,
+    }
+    const detailWithTwoConversations = { ...detail, evidence: [...detail.evidence, evidenceInOtherConversation] }
+    conversations.mockResolvedValue({ items: [conversation, direct], total: 2, pageSize: 100, page: 1 })
+    await open({ questionId: 20, detail: detailWithTwoConversations })
+    await view.get('[aria-label="引用证据"]').trigger('click')
+    await view.findAll('input[type="checkbox"]')[0].setValue(true)
+    await view.get('[aria-label="完成引用"]').trigger('click')
+    expect(view.findAll('.citation-chip')).toHaveLength(1)
+
+    await view.get('select[aria-label="回复到"]').setValue('5')
+
+    expect(view.findAll('.citation-chip')).toHaveLength(0)
   })
 
   it('continues formal conversation pagination beyond the first 100 results', async () => {

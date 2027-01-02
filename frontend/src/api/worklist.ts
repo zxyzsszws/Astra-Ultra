@@ -47,8 +47,14 @@ function isWorkbenchEventSummary(value: unknown): value is Schemas['WorkbenchEve
     isString(value.nextStep) &&
     isString(value.ownerName) &&
     (value.evidenceTime === null || isString(value.evidenceTime)) &&
-    typeof value.related === 'boolean'
+    typeof value.related === 'boolean' &&
+    (value.matchedQuestionIds === undefined || ids(value.matchedQuestionIds)) &&
+    (value.matchedTaskIds === undefined || ids(value.matchedTaskIds))
   )
+}
+
+function ids(value: unknown): value is number[] {
+  return Array.isArray(value) && value.every((id) => isPositiveInteger(id))
 }
 
 export function isWorkbenchEventPage(value: unknown): value is WorkbenchEventPage {

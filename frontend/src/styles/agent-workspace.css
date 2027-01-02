@@ -1,0 +1,119 @@
+/* Agent stays mounted across page switches. All sizes are relative to the left pane. */
+.workspace .agent-panel,
+.workspace .agent-panel :is(.agent-header,.timeline,.composer) {
+  background:var(--color-bg-input-subtle);
+  border:0;
+}
+.workspace .agent-panel .agent-header {height:60px;min-height:60px;padding:0 20px}
+.workspace .agent-panel .agent-heading {gap:12px}
+.workspace .agent-heading .history-trigger {width:32px;height:32px}
+.workspace .agent-heading .history-trigger:is(:hover,[aria-expanded=true]) {background:var(--color-bg-selected)}
+.workspace .agent-panel .agent-heading>div {display:flex;align-items:center;gap:10px;font-size:var(--font-size-15,15px)}
+.workspace .agent-heading>div>span:last-child {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.workspace .agent-heading>div>span:first-of-type {color:var(--color-text-tertiary)}
+.workspace .agent-panel .agent-actions .new {font-size:var(--font-size-14);color:var(--color-text-primary);gap:8px}
+.workspace .agent-panel .timeline {padding:12px clamp(16px,5.8cqw,36px)}
+.workspace .agent-panel .welcome {
+  max-width:540px;
+  width:100%;
+  padding:clamp(20px,5vh,54px) clamp(8px,4cqw,24px) clamp(36px,11vh,110px);
+  gap:12px;
+  align-items:flex-start;
+  text-align:left;
+}
+.workspace .agent-panel .welcome-orb {
+  background:none;
+  color:var(--color-brand-primary);
+  width:38px;height:38px;
+  margin-bottom:6px;
+}
+.workspace .welcome .welcome-orb svg {width:36px;height:36px}
+.workspace .agent-panel .welcome h1 {font-size:clamp(23px,4.9cqw,30px);line-height:1.35}
+.workspace .agent-panel .welcome p {font-size:clamp(14px,2.6cqw,16px);color:var(--color-text-secondary)}
+.workspace .agent-panel .shortcuts {display:grid;grid-template-columns:100%;width:100%;max-width:none;gap:0;margin-top:10px}
+.workspace .agent-panel .shortcuts button {
+  min-height:clamp(48px,6.6vh,62px);
+  padding:10px 6px;
+  font-size:clamp(14px,2.6cqw,16px);
+  gap:14px;
+  background:transparent;
+  border:0;
+  border-bottom:1px solid var(--color-border-default);
+  border-radius:0;
+  box-shadow:none;
+}
+.workspace .agent-panel .shortcuts button:hover {background:var(--color-bg-hover);color:var(--color-text-link)}
+.workspace .agent-panel .shortcuts button svg:first-child {color:var(--color-text-secondary)}
+.workspace .agent-panel .composer {width:100%;max-width:900px;margin:auto;padding:12px clamp(14px,5.8cqw,36px) 14px}
+.workspace .agent-panel .composer-help:not(:has([role=alert])) {display:none}
+.workspace .agent-panel .composer-help [role=alert] {color:var(--color-status-danger-base)}
+.workspace .agent-panel .composer-help:has([role=alert]) small:last-child {display:none}
+.workspace .agent-panel .composer-chips {max-height:116px;overflow:auto}
+.workspace .agent-panel .editor {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:6px;
+  padding:14px 16px 12px;
+  background:var(--color-bg-canvas);
+  border:1px solid var(--color-border-default);
+  border-radius:20px;
+  box-shadow:0 3px 12px rgb(24 33 50 / 4%);
+}
+.workspace .agent-panel .editor:focus-within {border-color:var(--color-border-focus);box-shadow:0 0 0 2px var(--color-focus-ring)}
+.workspace .agent-panel .editor textarea {
+  grid-column:1/-1;
+  padding:2px;
+  min-height:48px;
+  width:100%;
+  box-shadow:none;
+  font-size:var(--font-size-15,15px);
+}
+.workspace .agent-panel .editor .context-trigger {
+  width:fit-content;gap:12px;padding:0 6px;
+  color:var(--color-text-tertiary);
+  font-weight:400;
+}
+.workspace .agent-panel .editor .context-trigger strong {color:var(--color-text-primary);font-size:var(--font-size-16)}
+.workspace .agent-panel .editor .primary {
+  width:36px; height:36px; padding:0;
+  background:var(--color-text-primary);
+  box-shadow:none; border:0; border-radius:50%;
+}
+.workspace .agent-panel .editor .primary svg {transform:rotate(-90deg)}
+.workspace .agent-panel .editor .primary:disabled {opacity:.78}
+.workspace .agent-panel .editor .primary:hover:enabled {background:var(--color-brand-primary)}
+.workspace .agent-panel .user-message {width:fit-content;max-width:92%;margin-bottom:12px}
+.workspace .agent-panel .user-message p {border-radius:14px 4px 14px 14px;background:var(--color-bg-selected-soft);color:var(--color-text-primary);padding:12px 16px}
+.workspace .agent-panel .agent-answer:not(.failed) {background:transparent;border:0;box-shadow:none;padding:0;gap:8px}
+.workspace .agent-panel .agent-answer[data-status=SUCCEEDED] .answer-header {display:none}
+.workspace .agent-panel .agent-answer .answer-body {font-size:var(--font-size-15,15px);line-height:1.8}
+.workspace .agent-panel .agent-answer .answer-footer {min-height:0;padding:0;margin:0;border:0}
+.workspace .agent-panel .agent-answer .trace {border:0;padding:0}
+.workspace .agent-panel .agent-answer .answer-actions button {min-height:24px;padding:2px 6px}
+.workspace .agent-panel .agent-answer .approval-card:has(.editable-approval) {background:transparent;padding:0;border:none}
+.workspace .agent-panel .agent-answer .trace-item:has(.editable-approval) .trace-content {min-width:0}
+.workspace .agent-panel .agent-answer .trace-item:has(.editable-approval) .trace-title {display:none}
+.workspace .agent-panel .event-cards {margin-top:6px}
+.workspace .agent-panel .event-cards dd button {display:block;text-align:left;padding:0}
+@container agent (max-width: 430px) {
+  .workspace .agent-panel .agent-header {padding:0 12px}
+  .workspace .agent-panel .welcome {padding-inline:4px}
+  .workspace .agent-panel .editor textarea {font-size:var(--font-size-14)}
+}
+@media(max-height:680px) {
+  .workspace .agent-panel .welcome {padding-block:12px}
+  .workspace .agent-panel .shortcuts button {min-height:42px}
+}
+
+.workspace .agent-panel .turn .user-message small {font-size:var(--font-size-11)}
+.workspace .agent-panel .agent-answer[data-status=SUCCEEDED] {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px;
+}
+.workspace .agent-panel .agent-answer[data-status=SUCCEEDED]>:not(.sources,.answer-footer) {grid-column:1/-1}
+.workspace .agent-panel .agent-answer[data-status=SUCCEEDED] .sources {margin:0;border:0;padding:0;min-width:0}
+.workspace .agent-panel .agent-answer[data-status=SUCCEEDED] .answer-footer {justify-self:end}
+.workspace .agent-panel .agent-answer[data-status=SUCCEEDED] .disclaimer {font-size:var(--font-size-11);max-width:14em;line-height:1.4}
+.workspace .agent-panel .agent-answer[data-status=SUCCEEDED] .answer-footer:only-child {grid-column:1/-1}
+.workspace .agent-panel .agent-answer .trace-toggle {min-height:24px;font-size:var(--font-size-12)}
+.workspace .agent-panel .agent-answer .answer-body {min-width:0}
+.workspace .agent-panel .event-cards small {font-size:var(--font-size-11)}

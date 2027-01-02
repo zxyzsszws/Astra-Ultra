@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import type { components } from '../src/api/generated'
 
 type S = components['schemas']
@@ -23,6 +23,7 @@ const conversation = {
   memberCount: 2,
   lastMessage: null,
   hasMention: false,
+  canSend: true,
 } satisfies S['ConversationSummary']
 const anchor = {
   id: 803,
@@ -47,27 +48,21 @@ const item = {
   related: true,
 } satisfies S['WorkbenchEventSummary']
 
-for (const width of [1440, 1024]) {
-  test(`synthetic workbench evidence, task, bound reply and recovery at ${width}px`, async ({ page }) => {
+for (const width of [1440, 1600, 1024]) {
+  test(`synthetic workbench list, detail, replies and personal todo at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const errors: string[] = []
-    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('pageerror', (error) => errors.push(error.message))
     let todo: S['PersonalTodo'] | null = null
     const todoWrites: Array<{ text: string; dueDate: string | null }> = []
     let deleteAttempts = 0
-    const keys: string[] = []
-    const popupKeys: string[] = []
-    let releaseDeniedSend!: () => void
-    const deniedSend = new Promise<void>((resolve) => {
-      releaseDeniedSend = resolve
-    })
-    const popupMessages: S['Message'][] = [anchor]
-    function posted(id: number, content: string) {
-      const message = { ...anchor, id, code: 'MA000' + id, senderId: user.id, senderName: user.name, content }
-      popupMessages.push(message)
-      return message
-    }
-    const question: S['Question'] = {
+    const replyKeys: string[] = []
+    const ordinaryMessages: string[] = []
+    let replyAttempts = 0
+    let questionStatus: S['QuestionStatus'] = 'OPEN'
+    const questionReplies: S['QuestionReply'][] = []
+
+    const question = (): S['Question'] => ({
       id: 7,
       eventId: 11,
       eventCode: item.code,
@@ -77,12 +72,12 @@ for (const width of [1440, 1024]) {
       askedBy: peer,
       askedAt: at,
       assignee: { id: user.id, name: user.name },
-      status: 'OPEN',
+      status: questionStatus,
       kind: '询问',
       topic: '窗口',
       sourceMessageIds: [803],
-      replies: [],
-    }
+      replies: questionReplies,
+    })
     const detail = () =>
       ({
         itemId: 11,
@@ -90,13 +85,14 @@ for (const width of [1440, 1024]) {
         eventId: 11,
         code: item.code,
         title: item.title,
+        updatedAt: at,
         related: true,
         pendingTags: item.pendingTags,
         nextStep: item.nextStep,
         ownerName: user.name,
         progress: { summary: item.progressSummary, evidenceTime: at, messageIds: [803] },
         sources: [{ id: 803, code: anchor.code, conversationId: 4 }],
-        questions: [question],
+        questions: [question()],
         evidence: [
           {
             id: 21,
@@ -127,18 +123,20 @@ for (const width of [1440, 1024]) {
           },
         ],
       }) satisfies S['WorkbenchDetail']
+
     await page.route('**/api/**', async (route) => {
       const req = route.request()
       const url = new URL(req.url())
       const path = url.pathname
+      if (!path.startsWith('/api/')) return route.continue()
       const ok = (data: unknown) =>
-        route.fulfill({ json: { code: 'OK', message: '成功', data, requestId: 'mock' } })
+        route.fulfill({ json: { code: 'OK', message: '成功', data, requestId: 'workbench-e2e' } })
       const fail = (status: number, code: string) =>
-        route.fulfill({ status, json: { code, message: '测试请求失败', requestId: 'mock' } })
-      if (path === '/api/auth/login')
-        return ok({ user, token: 'synthetic', expiresAt: '2099-01-01T00:00:00Z' })
-      expect(req.headers().authorization).toBe('Bearer synthetic')
+        route.fulfill({ status, json: { code, message: '测试请求失败', requestId: 'workbench-e2e' } })
+
+      if (path === '/api/auth/login') return ok({ user, token: 'synthetic', expiresAt: '2099-01-01T00:00:00Z' })
       if (path === '/api/auth/me') return ok(user)
+      expect(req.headers().authorization).toBe('Bearer synthetic')
       if (path === '/api/workbench/events') {
         const items = url.searchParams.get('q') === '无匹配' ? [] : [item]
         return ok({
@@ -151,26 +149,13 @@ for (const width of [1440, 1024]) {
       }
       if (path === '/api/workbench/items/event/11') return ok(detail())
       if (path === '/api/workbench/items/event/12') return fail(403, 'FORBIDDEN')
-      if (path === '/api/conversations')
-        return ok({ items: [conversation], page: 1, pageSize: 100, total: 1 })
-      if (path === '/api/messages/803')
-        return ok({ conversation, anchor, before: [], after: [] } satisfies S['MessageContext'])
-      if (path === '/api/conversations/4')
-        return ok({ ...conversation, members: [user], visibleMessageCount: 1 })
-      if (path === '/api/conversations/4/messages') {
-        if (req.method() === 'POST') {
-          if (req.postDataJSON().content === '权限变更后不应送达。') {
-            expect(req.postDataJSON().replyToMessageId).toBe(803)
-            await deniedSend
-            return fail(404, 'NOT_FOUND')
-          }
-          expect(req.postDataJSON()).toEqual({ content: '我已看到通知。', replyToMessageId: 803 })
-          return ok({ message: posted(805, '我已看到通知。'), deduplicated: false })
-        }
-        return ok({ items: popupMessages, hasMore: false, nextBeforeId: null, nextAfterId: null })
-      }
-      if (path === '/api/chat/stream')
-        return route.fulfill({ contentType: 'text/event-stream', body: ': heartbeat\n\n' })
+      if (path === '/api/conversations') return ok({ items: [conversation], page: 1, pageSize: 100, total: 1 })
+      if (path === '/api/conversations/4') return ok({ ...conversation, members: [user], visibleMessageCount: 1 })
+      if (path === '/api/messages/803') return ok({ conversation, anchor, before: [], after: [] } satisfies S['MessageContext'])
+      if (path === '/api/conversations/4/messages') return ok({ items: [anchor], hasMore: false, nextBeforeId: null, nextAfterId: null })
+      if (path === '/api/agent/runs/active') return ok(null)
+      if (path === '/api/agent/sessions') return ok({ items: [], page: 1, pageSize: 20, total: 0 })
+      if (path === '/api/chat/stream') return route.fulfill({ contentType: 'text/event-stream', body: ': heartbeat\n\n' })
       if (path === '/api/workbench/tasks/31/personal-todo') {
         if (req.method() === 'DELETE') {
           deleteAttempts += 1
@@ -194,116 +179,82 @@ for (const width of [1440, 1024]) {
         return ok(todo)
       }
       if (path === '/api/workbench/replies') {
-        const body = req.postDataJSON()
-        if (body.replyToMessageId === 803) {
-          expect(body).toEqual({
-            targetConversationId: 4,
-            questionId: 7,
-            content: '施工窗口已确认。',
-            replyToMessageId: 803,
-          })
-          const key = req.headers()['x-idempotency-key']
-          expect(key).toBeTruthy()
-          popupKeys.push(key)
-          if (popupKeys.length === 1) return fail(503, 'INTERNAL_ERROR')
-          return ok({
-            message: posted(806, body.content),
-            deduplicated: false,
-            question: { id: 7, eventId: 11, status: 'REPLIED', code: question.code, title: question.title },
-          } satisfies S['WorkbenchReplyResult'])
-        }
-        expect(body).toMatchObject({
-          targetConversationId: 4,
-          questionId: 7,
-          content: '可以按计划复测。',
-          citedMessageIds: [803],
-        })
-        const key = req.headers()['x-idempotency-key']
-        expect(key).toBeTruthy()
-        keys.push(key)
-        if (keys.length === 1) return fail(503, 'INTERNAL_ERROR')
-        question.status = 'REPLIED'
-        question.replies = [
-          {
+        const body = req.postDataJSON() as S['WorkbenchReplyRequest']
+        expect(body.targetConversationId).toBe(4)
+        expect(req.headers()['x-idempotency-key']).toBeTruthy()
+        if (body.questionId === 7) {
+          expect(body).toMatchObject({ targetConversationId: 4, questionId: 7, content: '可以按计划复测。', citedMessageIds: [803] })
+          replyAttempts += 1
+          replyKeys.push(req.headers()['x-idempotency-key'] ?? '')
+          if (replyAttempts === 1) return fail(503, 'INTERNAL_ERROR')
+          questionStatus = 'REPLIED'
+          questionReplies.splice(0, questionReplies.length, {
             id: 62,
             messageId: 804,
-            repliedBy: { id: 8, name: user.name },
+            repliedBy: { id: user.id, name: user.name },
             content: body.content,
             createdAt: at,
-          },
-        ]
+          })
+          return ok({
+            message: { ...anchor, id: 804, code: 'MA000804', senderId: user.id, senderName: user.name, content: body.content },
+            deduplicated: false,
+            question: { id: 7, eventId: 11, status: 'REPLIED', code: 'Q-007', title: '确认施工窗口' },
+          } satisfies S['WorkbenchReplyResult'])
+        }
+        expect(body).not.toHaveProperty('questionId')
+        ordinaryMessages.push(body.content)
         return ok({
-          message: posted(804, body.content),
+          message: { ...anchor, id: 805, code: 'MA000805', senderId: user.id, senderName: user.name, content: body.content },
           deduplicated: false,
-          question: { id: 7, eventId: 11, status: 'REPLIED', code: question.code, title: question.title },
         } satisfies S['WorkbenchReplyResult'])
       }
       errors.push(path)
-      await route.abort()
+      return route.abort()
     })
-    async function snap(name: string) {
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-      if (process.env.ASTRA_EVIDENCE_DIR)
-        await page.screenshot({
-          path: `${process.env.ASTRA_EVIDENCE_DIR}/work-${name}-${width}x900.png`,
-          animations: 'disabled',
-        })
-    }
+
     await page.goto('/login')
     await page.locator('#account').fill(user.account)
     await page.locator('#password').fill('synthetic')
-    await page.locator('#password').press('Enter')
+    await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith('/api/auth/login') && response.ok()),
+      page.locator('#password').press('Enter'),
+    ])
+    await page.goto('/work')
     const row = page.locator('[data-item-id="11"]')
     await expect(row).toBeVisible()
-    await snap('list')
-    await page.locator('input[type=search]').fill('无匹配')
+    const workbenchSearch = page.getByRole('searchbox', { name: '搜索工作台' })
+    await workbenchSearch.fill('无匹配')
     await expect(page.getByText(/没有匹配/).first()).toBeVisible()
-    await page.locator('input[type=search]').fill('园区')
+    await workbenchSearch.fill('园区')
     await expect(row).toBeVisible()
     await row.press('Enter')
     await expect(page.getByRole('heading', { name: item.title })).toBeVisible()
     await page.getByRole('button', { name: '选择该问题' }).click()
-    await expect(page.locator('select[aria-label="关联问题"]')).toHaveValue('7')
-    await page.reload()
-    await expect(page.locator('select[aria-label="关联问题"]')).toHaveValue('7')
+    await expect(page.getByRole('button', {name:'关闭就地回复'})).toBeVisible()
     await expect(page.locator('select[aria-label="回复到"]')).toHaveValue('4')
-    await snap('detail')
-    await page.getByRole('button', { name: '用 AI 助手分析' }).click()
-    const assistant = page.getByRole('dialog', { name: 'AI 助手' })
-    await expect(assistant.getByRole('textbox')).toHaveValue('@this 分析当前事件的进展、问题与下一步')
-    await expect(assistant.getByRole('button', { name: /移除问题/ })).toContainText(question.title)
-    await snap('agent')
-    await assistant.getByRole('button', { name: /移除@this/ }).click()
-    await expect(assistant.getByRole('textbox')).toHaveValue('分析当前事件的进展、问题与下一步')
-    await page.keyboard.press('Escape')
-    await expect(assistant).toHaveCount(0)
+    const editor = page.getByLabel('回复内容')
+    await editor.fill('本地草稿应保留。')
+    await page.reload()
+    await page.locator('[data-question-id="7"]').getByRole('button', { name: '回复问题' }).click()
+    await expect(editor).toHaveValue('本地草稿应保留。')
+    await editor.fill('')
+
     await page.locator('button[title="MA000803"]').first().click()
-    await expect(page.getByText(anchor.content, { exact: true })).toBeVisible()
-    await snap('source')
-    await page.getByRole('button', { name: '打开会话' }).click()
-    const chat = page.getByRole('dialog', { name: '会话弹窗' })
-    await expect(chat.getByText(anchor.content, { exact: true })).toBeVisible()
-    const startReply = chat.getByRole('button', { name: '去回复' })
-    const composer = chat.getByRole('textbox', { name: '消息内容' })
-    await expect(composer).toHaveCount(0)
-    await expect(startReply).toBeEnabled()
-    await expect(chat.locator('#message-803 .anchor-label')).toHaveText('定位消息')
-    await snap('chat-read')
-    await expect(page).toHaveURL(/\/work\/event\/11\?/)
-    await page.keyboard.press('Escape')
-    await expect(chat).toHaveCount(0)
-    await expect(page.locator('select[aria-label="关联问题"]')).toHaveValue('7')
+    await expect(page).toHaveURL(/\/messages\?.*messageId=803.*from=/)
+    await page.goto('/work/event/11?questions=7&filter=mine&q=%E5%9B%AD%E5%8C%BA&page=1')
+    await expect(page.getByRole('heading', { name: item.title })).toBeVisible()
+
+    await page.getByRole('tab', { name: /任务/ }).click()
     await page.locator('[data-action="add-todo"]').click()
     const todoDialog = page.getByRole('dialog')
     await todoDialog.locator('textarea').fill('20 点前确认施工窗口')
     await todoDialog.locator('input[type="date"]').fill('2026-12-29')
-    await page.locator('[data-action="save-todo"]').click()
+    await todoDialog.locator('[data-action="save-todo"]').click()
     await expect(todoDialog).toContainText('保存失败，请稍后重试')
     await expect(todoDialog.locator('textarea')).toHaveValue('20 点前确认施工窗口')
-    await page.locator('[data-action="save-todo"]').click()
+    await todoDialog.locator('[data-action="save-todo"]').click()
     await expect(page.locator('[data-action="edit-todo"]')).toBeVisible()
     await expect(page.locator('.todo-due')).toContainText('期限 2026-12-29')
-    await snap('todo')
     await page.locator('[data-action="edit-todo"]').click()
     await page.getByRole('dialog').locator('textarea').fill('21 点前确认施工窗口')
     await page.getByRole('dialog').locator('input[type="date"]').fill('2026-12-30')
@@ -315,90 +266,44 @@ for (const width of [1440, 1024]) {
     await expect(removeDialog.getByRole('alert')).toContainText('移除失败，请稍后重试')
     await removeDialog.locator('[data-action="remove-todo"]').click()
     await expect(page.locator('[data-action="add-todo"]')).toBeVisible()
-    const editor = page.locator('textarea').first()
+
+    await page.getByRole('tab', { name: /问题单/ }).click()
+    await page.locator('[data-question-id="7"]').getByRole('button', { name: '回复问题' }).click()
     await editor.fill('可以按计划复测。')
     await page.locator('button[aria-label="引用证据"]').click()
-    await page.locator('input[type=checkbox]:not([data-action="mine-filter"])').first().check()
+    await page.locator('input[type=checkbox]').first().check()
     await page.locator('[aria-label="完成引用"]').click()
-    await page.locator('button[type=submit]').first().click()
-    await expect(editor).toHaveValue('可以按计划复测。')
-    await page.locator('[aria-label="重试发送"]').click()
-    await expect(page.locator('.question .REPLIED')).toBeVisible()
-    expect(keys).toHaveLength(2)
-    expect(keys[0]).toBe(keys[1])
-    await page.getByRole('button', { name: '查看会话' }).click()
-    await expect(chat.locator('#message-804')).toContainText('可以按计划复测。')
-    await expect(chat.locator('.mode-bar')).toContainText('问题 Q-007')
-    await page.keyboard.press('Escape')
-    await expect(chat).toHaveCount(0)
+    await page.getByRole('button', { name: '发送回复', exact: true }).click()
+    await expect(page.getByRole('button', { name: '重试发送' })).toBeVisible()
+    await page.getByRole('button', { name: '重试发送' }).click()
+    await expect(page.locator('[data-question-id="7"] .status-text[data-status="REPLIED"]')).toBeVisible()
+    expect(replyKeys).toHaveLength(2)
+    expect(replyKeys[0]).toBe(replyKeys[1])
 
-    await page.locator('button[title="MA000803"]').first().click()
-    await page.getByRole('button', { name: '打开会话' }).click()
-    await expect(startReply).toBeEnabled()
-    await startReply.press('Enter')
-    await expect(composer).toBeFocused()
-    await expect(chat.locator('.mode-bar')).toContainText('普通消息不会改变问题状态')
-    await expect(chat.locator('.quote-bar')).toContainText(anchor.content)
-    await composer.fill('我已看到通知。')
-    await chat.getByRole('button', { name: '返回阅读' }).click()
-    await expect(startReply).toBeFocused()
-    await expect(composer).toHaveCount(0)
-    await startReply.press('Enter')
-    await expect(composer).toHaveValue('我已看到通知。')
-    await composer.press('Control+Enter')
-    await expect(chat.locator('#message-805')).toContainText('我已看到通知。')
-    await page.keyboard.press('Escape')
-    await expect(chat).toHaveCount(0)
+    await page.getByRole('button', { name: '关闭就地回复' }).click()
+    await page.getByRole('button', { name: '发送普通消息' }).click()
+    const ordinaryTarget = page.locator('select[aria-label="回复到"]')
+    const ordinaryButton = page.getByRole('button', { name: '发送回复', exact: true })
+    await expect(ordinaryTarget).toHaveValue('')
+    await editor.fill('我已看到通知。')
+    await expect(ordinaryButton).toBeDisabled()
+    await ordinaryButton.evaluate((element) => (element as HTMLButtonElement).click())
+    await editor.press('Control+Enter')
+    expect(ordinaryMessages).toEqual([])
+    await ordinaryTarget.selectOption('4')
+    await editor.fill('我已看到通知。')
+    await expect(ordinaryButton).toBeEnabled()
+    await ordinaryButton.click()
+    await expect(page.locator('.reply-success')).toContainText('已发送到')
+    expect(ordinaryMessages).toEqual(['我已看到通知。'])
 
-    await page.locator('.question .cite').first().click()
-    await page.getByRole('button', { name: '打开会话' }).click()
-    await startReply.click()
-    await expect(chat.locator('.mode-bar')).toContainText('问题 Q-007')
-    await expect(chat.getByRole('button', { name: '提及成员' })).toHaveCount(0)
-    await expect(chat.locator('.quote-bar')).toContainText(anchor.content)
-    await composer.fill('施工窗口已确认。')
-    await snap('chat-reply')
-    await composer.press('Control+Enter')
-    await expect(chat.getByRole('alert')).toContainText('发送失败')
-    await expect(composer).toHaveValue('施工窗口已确认。')
-    await snap('chat-retry')
-    await chat.getByRole('button', { name: '重试', exact: true }).click()
-    await expect(chat.locator('#message-806')).toContainText('施工窗口已确认。')
-    await expect(chat.locator('.delivery-notice')).toContainText('已回复 · 待确认')
-    await expect(composer).toHaveValue('')
-    await snap('chat-answered')
-    expect(popupKeys).toEqual([popupKeys[0], popupKeys[0]])
-    expect(popupKeys[0]).not.toBe(keys[0])
-    expect(popupMessages.map((message) => message.id)).toEqual([803, 804, 805, 806])
-    await page.keyboard.press('Escape')
-    await expect(chat).toHaveCount(0)
-    await page.locator('button[title="MA000803"]').first().click()
-    await page.getByRole('button', { name: '打开会话' }).click()
-    await startReply.click()
-    await expect(composer).toHaveValue('')
-    await composer.fill('权限变更后不应送达。')
-    await composer.press('Control+Enter')
-    try {
-      await expect(chat.getByRole('button', { name: '关闭会话窗' })).toBeDisabled()
-      await page.keyboard.press('Escape')
-      await expect(chat).toBeVisible()
-    } finally {
-      releaseDeniedSend()
-    }
-    await expect(chat.getByRole('alert')).toContainText('无权查看该会话')
-    await expect(chat.locator('article, textarea, .quote-bar')).toHaveCount(0)
-    await expect(chat.getByRole('button')).toHaveCount(1)
-    await snap('chat-restricted')
-    await page.keyboard.press('Escape')
-    await expect(chat).toHaveCount(0)
     await page.getByRole('link', { name: '返回列表' }).click()
     await expect(row).toBeVisible()
-    await expect(page.locator('input[type=search]')).toHaveValue('园区')
+    await expect(workbenchSearch).toHaveValue('园区')
     await page.goto('/work/event/12')
     await expect(page.getByText('无法查看该事项')).toBeVisible()
     await expect(page.getByText(item.title)).toHaveCount(0)
     expect(todoWrites).toEqual([
-      // The first PUT fails, so the explicit retry must repeat the same values.
       { text: '20 点前确认施工窗口', dueDate: '2026-12-29' },
       { text: '20 点前确认施工窗口', dueDate: '2026-12-29' },
       { text: '21 点前确认施工窗口', dueDate: '2026-12-30' },
