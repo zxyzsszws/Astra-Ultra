@@ -31,7 +31,7 @@ Iter 3 C1/C2 增量（`#54`/`#53`）：
 
 管理员接口（生产安全链限制 `/api/admin/**` 为 `ADMIN`）：
 
-- `GET /api/admin/users`：q/role/status 筛选 + 分页；`stats` 为全量账号统计（角色统计包含停用账号），`total` 为筛选后总数。
+- `GET /api/admin/users`（#75 / OpenAPI 0.4.1）将 `q`、`departmentId`、`role`、`status` 取交集，再按账号 ID 升序分页。`departmentId` 可省略，传入时须为正整数（int64），非法值返回 400。`total` 为命中总数，`stats` 和 `departmentOptions` 始终覆盖全部账号，含停用账号。部门按 ID 去重升序，仅含 `id` 和 `name`，无账号的部门不列出。合法空结果仍返回两项全量数据。
 - `PATCH /api/admin/users/{userId}/status`：启用/停用；内置管理员不可停用、当前登录账号不可停用；任何导致启用管理员为 0 的变更返回 409。
 - `PATCH /api/admin/users/{userId}/role`：修改角色；不能移除最后一个启用中的管理员（409）；当前管理员修改自身角色且仍有其他管理员时允许，旧令牌下一次请求按数据库新角色判断。
 - `GET /api/admin/audit-logs`：from/to、actorId、actionType、q、分页；只读；不查询消息表，`detail` 仅返回安全字段白名单。
@@ -70,6 +70,22 @@ Iter 3 C1/C2 增量（`#54`/`#53`）：
 - 会话搜索保留原 `q` 的名称/编号/最近消息摘要匹配，新增页码/页长/关键词长度校验。
 
 ## 系统管理事务与保护
+
+### 四项组合筛选联调（#75 / #72）
+
+先部署并验证列表服务，再在管理页启用部门筛选。切换条件回到第一页。旧响应缺少 `departmentOptions` 时禁用部门条件，已有选择需提示重置。不要从当前页推算选项或调用业务通讯录。
+
+使用隔离样例库的管理员账号请求 `GET /api/admin/users`。下表的账号 ID 仅对应仓库样例。各页总账号数均为 21，启用 20、停用 1、管理员 1，部门 ID 均为 1～6。
+
+| 查询字符串 | total | 当前页账号 ID |
+|---|---:|---|
+| `q=U00&departmentId=2&role=OPS&status=ACTIVE&pageSize=2&page=1` | 3 | 6、7 |
+| 同上，`page=2` | 3 | 8 |
+| 同上，`page=3` | 3 | 空 |
+| `departmentId=5&status=DISABLED` | 1 | 19 |
+| `departmentId=2&status=DISABLED` 或 `departmentId=999999` | 0 | 空 |
+
+### 账号变更与审计
 
 - 状态/角色变更与对应审计（`ACCOUNT_ENABLED`/`ACCOUNT_DISABLED`/`ACCOUNT_ROLE_CHANGED`）在同一个 `@Transactional` 内；审计写入失败时账号变更回滚。
 - 加锁顺序：可能减少启用管理员数量的操作（停用账号、角色改为非 ADMIN）先按 id 升序锁定启用管理员集合，再锁目标账号；启用/提升等不减少管理员的操作只锁目标账号。并发自降级或“角色降级 + 停用”并发时一笔成功、一笔 409，不出现死锁 500。

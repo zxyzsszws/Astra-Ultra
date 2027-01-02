@@ -6,6 +6,7 @@ import com.astra.common.security.CurrentUser;
 import com.astra.core.admin.dto.AdminViews.AdminUser;
 import com.astra.core.admin.dto.AdminViews.AdminUserList;
 import com.astra.core.admin.dto.AdminViews.AdminUserStats;
+import com.astra.core.admin.dto.AdminViews.DepartmentOption;
 import com.astra.core.api.AuditAction;
 import com.astra.core.api.AuditService;
 import com.astra.core.api.AuditTarget;
@@ -48,11 +49,16 @@ public class AdminUserService {
     this.audit = audit;
   }
 
-  /** 账号列表：筛选/搜索后的分页；stats 为全量账号统计（角色统计包含停用账号）。 */
-  public AdminUserList list(CurrentUser actor, String q, CurrentUser.Role role,
-                            CurrentUser.AccountStatus status, int page, int pageSize) {
+  /** 四项条件取交集后分页，统计和部门选项始终基于全部账号（含停用）。 */
+  @Transactional(readOnly = true)
+  public AdminUserList list(CurrentUser actor, String q, Long departmentId,
+                            CurrentUser.Role role, CurrentUser.AccountStatus status,
+                            int page, int pageSize) {
     guard.requireAdmin(actor);
     validatePaging(page, pageSize);
+    if (departmentId != null && departmentId < 1) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "部门编号必须为正整数");
+    }
     String keyword = q == null ? "" : q.trim();
     if (keyword.length() > MAX_KEYWORD_LENGTH) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "搜索关键词过长");
@@ -62,12 +68,21 @@ public class AdminUserService {
                 .select(IamDepartment::getId).like(IamDepartment::getName, keyword))
             .stream().map(IamDepartment::getId).toList();
 
-    long total = users.selectCount(filter(keyword, matchedDepartmentIds, role, status));
+    LambdaQueryWrapper<IamUser> query = filter(keyword, matchedDepartmentIds, departmentId, role, status);
+    long total = users.selectCount(query);
     List<IamUser> rows = total == 0 ? List.of()
-        : users.selectList(filter(keyword, matchedDepartmentIds, role, status)
+        : users.selectList(query
             .orderByAsc(IamUser::getId)
             .last("LIMIT " + ((long) (page - 1) * pageSize) + "," + pageSize));
-    return new AdminUserList(stats(), toViews(rows), page, pageSize, total);
+    return new AdminUserList(stats(), toViews(rows), page, pageSize, total, departmentOptions());
+  }
+
+  private List<DepartmentOption> departmentOptions() {
+    return departments.selectList(new LambdaQueryWrapper<IamDepartment>()
+            .select(IamDepartment::getId, IamDepartment::getName)
+            .inSql(IamDepartment::getId, "SELECT department_id FROM iam_user")
+            .orderByAsc(IamDepartment::getId))
+        .stream().map(d -> new DepartmentOption(d.getId(), d.getName())).toList();
   }
 
   @Transactional(rollbackFor = Exception.class)
@@ -130,10 +145,11 @@ public class AdminUserService {
     return view(target);
   }
 
-  private LambdaQueryWrapper<IamUser> filter(String keyword, List<Long> departmentIds,
-                                             CurrentUser.Role role,
+  private LambdaQueryWrapper<IamUser> filter(String keyword, List<Long> matchedDepartmentIds,
+                                             Long departmentId, CurrentUser.Role role,
                                              CurrentUser.AccountStatus status) {
     LambdaQueryWrapper<IamUser> wrapper = new LambdaQueryWrapper<>();
+    wrapper.eq(departmentId != null, IamUser::getDepartmentId, departmentId);
     if (role != null) {
       wrapper.eq(IamUser::getRole, role.name());
     }
@@ -146,8 +162,8 @@ public class AdminUserService {
             .or().like(IamUser::getName, keyword)
             .or().like(IamUser::getPosition, keyword)
             .or().like(IamUser::getRole, keyword);
-        if (!departmentIds.isEmpty()) {
-          inner.or().in(IamUser::getDepartmentId, departmentIds);
+        if (!matchedDepartmentIds.isEmpty()) {
+          inner.or().in(IamUser::getDepartmentId, matchedDepartmentIds);
         }
       });
     }

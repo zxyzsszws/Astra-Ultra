@@ -1,6 +1,8 @@
 package com.astra.core.admin.controller;
 
 import com.astra.common.api.ApiResponse;
+import com.astra.common.error.BusinessException;
+import com.astra.common.error.ErrorCode;
 import com.astra.common.security.CurrentUser;
 import com.astra.core.admin.dto.AdminViews.AdminUser;
 import com.astra.core.admin.dto.AdminViews.AdminUserList;
@@ -16,6 +18,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.time.OffsetDateTime;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -40,16 +43,23 @@ public class AdminController {
   }
 
   @GetMapping("/users")
+  @PreAuthorize("hasRole('ADMIN')")
   public ApiResponse<AdminUserList> listUsers(
       @RequestParam(required = false) String q,
+      @RequestParam(required = false) Long departmentId,
       @RequestParam(required = false) CurrentUser.Role role,
       @RequestParam(required = false) CurrentUser.AccountStatus status,
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "20") int pageSize,
       HttpServletRequest request) {
     CurrentUser actor = currentUsers.requireCurrent();
+    // Spring 的 Long 绑定会将空串转为 null，并接受十六进制和内嵌空格。
+    String[] values = request.getParameterValues("departmentId");
+    if (values != null && (values.length != 1 || !values[0].matches("[0-9]+"))) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "部门编号必须为正整数");
+    }
     return ApiResponse.ok(RequestIds.of(request),
-        adminUsers.list(actor, q, role, status, page, pageSize));
+        adminUsers.list(actor, q, departmentId, role, status, page, pageSize));
   }
 
   @PatchMapping("/users/{userId}/status")

@@ -17,8 +17,10 @@ public final class AdminViews {
 
   public record AdminUserStats(int total, int active, int disabled, Map<String, Integer> roleCounts) {}
 
+  public record DepartmentOption(long id, String name) {}
+
   public record AdminUserList(AdminUserStats stats, List<AdminUser> items, int page, int pageSize,
-                              long total) {}
+                              long total, List<DepartmentOption> departmentOptions) {}
 
   public record AdminUserStatusRequest(@NotNull CurrentUser.AccountStatus status) {}
 

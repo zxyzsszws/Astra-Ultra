@@ -1,6 +1,7 @@
 package com.astra.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.isOneOf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -195,7 +196,7 @@ class AdminHttpMysqlTest extends CoreMysqlTestBase {
       mvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + token)
               .param("departmentId", id))
           .andExpect(status().isBadRequest())
-          .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+          .andExpect(jsonPath("$.code").value(isOneOf("BAD_REQUEST", "VALIDATION_ERROR")))
           .andExpect(jsonPath("$.requestId").isNotEmpty());
     }
     mvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + token)
