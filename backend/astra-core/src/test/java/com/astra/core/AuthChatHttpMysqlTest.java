@@ -314,7 +314,11 @@ class AuthChatHttpMysqlTest extends CoreMysqlTestBase {
               .contentType(MediaType.APPLICATION_JSON)
               .content("{\"content\":\"SSE 推送验证\"}"))
           .andExpect(status().isOk());
-      awaitUntil(() -> out.toString(StandardCharsets.UTF_8).contains("message.created"));
+      awaitUntil(() -> {
+        String events = out.toString(StandardCharsets.UTF_8);
+        return events.contains("event: message.created")
+            && events.contains("event: conversation.updated");
+      });
 
       String content = out.toString(StandardCharsets.UTF_8);
       assertThat(content).startsWith(": connected");
