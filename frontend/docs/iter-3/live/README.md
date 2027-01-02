@@ -2,7 +2,7 @@
 
 2027-01-02 · 公共基线 `43c55f8e8f0b39aa2c727f92e362b3863ccc36e4` · 受测前端 `a12fa3898b78dbb87cb79edcd632d447312932a7`。对应[验收要求](https://github.com/zxyzsszws/Astra-Ultra/pull/64#issuecomment-8281237370)，此前两项 S1 已由验收负责人复验通过。
 
-## 实测结果
+## 公共 main 实测结果
 
 Chrome 通过 Vite preview 访问 Vue 生产构建，代理到本机 Spring Boot prod。MySQL 8.4.6 使用一次性空库，经 Flyway V1～V3 迁移。仅装入合成账号、群、消息、事件和问题。不拦截业务请求，不使用模型替身，不接入校园网部署。Redis 健康检查已关闭，本机未验证 Redis、Nginx 或真实模型。
 
@@ -52,4 +52,21 @@ node scripts/live/run.mjs 1024 reply
 - `node scripts/tokens.mjs --check`、`npm run verify` 通过。46 个操作、116 个模型、418 个引用，ESLint、39 个文件 308 项单测、类型检查及构建均通过。
 - `npm run test:e2e -- --workers=3` 最终 81/81 通过，业务 REST/SSE 使用测试替身。此前全量运行 80/81，登录后默认页可能提前消耗 SSE 单次事件。改为在目标会话直达恢复登录态，两条 SSE 场景双尺寸各重复 5 次共 20/20 通过。
 - `GET /api/workbench/candidates?type=EVENT` 和 `type=QUESTION` 实际 200，但未用的可选字段返回 null。按 OpenAPI 应省略这些字段。两条前端测试先失败后通过，处理仅限工作台候选的五个可选字段，保留必填字段和类型检查。请 Workbench 核对序列化。
-- **待 #62**　无运行时 `GET /api/agent/runs/active` 实际 400 `VALIDATION_ERROR`，契约预期 200 且 data 为 null。摘要范围与进度、实际运行中的上下文传递、事件卡片生成、可编辑审批最终参数与审计均待生产联调。未转 Ready。
+- **待 #62**　无运行时 `GET /api/agent/runs/active` 实际 400 `VALIDATION_ERROR`，契约预期 200 且 data 为 null。摘要范围与进度、实际运行中的上下文传递、事件卡片生成、可编辑审批最终参数与审计在当前公共 main 上仍待验证。未转 Ready。
+
+## Agent #62 独立快照补验
+
+[Agent #62](https://github.com/zxyzsszws/Astra-Ultra/pull/62) 更新后，单独构建 `1ee20689cce2ccc32abd24ca05f05c5d541b50a5` 的后端，包含公共基线 43c55f8，未合入前端分支。前端脚本提交 `d0df15b2f3e0f0c52a994d0a6afd54fb6eb04d27`，Vue 产品构建与上面相同。使用同一个隔离库，沿用问题答复后的两条群 4 消息。仅模型端为本地 Stub，真实执行 Spring prod、SSE、权限检查、审批、任务写入与审计。未使用外部模型。
+
+1. 无活跃运行时，`GET /api/agent/runs/active` 在该快照上返回 200、`data=null`。手选事件 2、群 4、消息 803，三项上下文与数据库 `agent_run.context_refs` 一致。
+2. 对群 4 执行 ALL 摘要。页面显示覆盖完整，2/2，后台摘要工具成功。等待审批时修改任务说明，刷新恢复审批和编辑内容，二次确认前任务数不变。
+3. 核对浏览器最终请求与 `approved_arguments` 完全相同，原始提案保留。每次运行只新增一个任务，所属事件、负责人及正文和批准值一致。页面显示真实工作台概览。审批、创建、执行三条成功审计各一次，审批摘要列出 text，审计摘要及 detail 未包含原稿或修改后的正文。
+
+| 尺寸 | 运行 / 创建工具调用 / 任务 ID | 刷新后 | 确认前 | 执行后 |
+|---|---|---|---|---|
+| 1440×900 | 4 / 8 / 36 | [编辑恢复](agent-edit-1440.jpg) | [最终参数](agent-final-arguments-1440.jpg) | [已完成及概览](agent-result-1440.jpg) |
+| 1024×900 | 5 / 10 / 37 | [编辑恢复](agent-edit-1024.jpg) | [最终参数](agent-final-arguments-1024.jpg) | [已完成及概览](agent-result-1024.jpg) |
+
+复跑时先执行上面的五组测试，保持数据库不变，将后端切换为上述独立快照。运行 `node scripts/live/llm.mjs`，再分别执行 `node scripts/live/run.mjs 1440 agent3` 和 `node scripts/live/run.mjs 1024 agent3`。脚本会在隔离库设置本机模型地址。表中 ID 包含调试时的先前运行，检查以本次动态 ID 和写入增量为准。首次跟踪确认响应超时，查库发现业务已成功，后续监听请求并以运行终态、真实落库和审计判定，未重放首次确认。
+
+仅为独立快照结果，公共主干合入后需复验。未验证外部模型质量、1,500 条长会话或压力场景，#32、#38 仍由验收负责人独立验收。
