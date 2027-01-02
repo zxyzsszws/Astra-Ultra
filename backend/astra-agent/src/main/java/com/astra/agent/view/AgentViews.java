@@ -27,7 +27,11 @@ public final class AgentViews {
   public record ToolCall(long id, ToolName toolName, ToolCallStatus status, boolean readOnly,
                          String argumentsSummary, String resultSummary, Long approvalId,
                          OffsetDateTime expiresAt, OffsetDateTime startedAt,
-                         OffsetDateTime endedAt) {}
+                         OffsetDateTime endedAt, List<String> changedFields) {}
+
+  public record PendingApproval(long approvalId, long toolCallId, ToolName toolName,
+                                OffsetDateTime expiresAt, java.util.Map<String, Object> proposed,
+                                List<String> missingFields) {}
 
   public record RunDetail(RunSummary run, List<AgentTraceEvent> traceEvents,
                           List<ToolCall> toolCalls) {}

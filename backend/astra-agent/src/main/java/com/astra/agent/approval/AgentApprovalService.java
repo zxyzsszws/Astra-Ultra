@@ -16,6 +16,7 @@ import com.astra.agent.support.AgentLocks;
 import com.astra.agent.support.AgentTransactions;
 import com.astra.agent.tool.ToolName;
 import com.astra.agent.tool.ToolReference;
+import com.astra.agent.tool.WriteArguments;
 import com.astra.agent.view.AgentViews;
 import com.astra.common.error.BusinessException;
 import com.astra.common.error.ErrorCode;
@@ -71,10 +72,36 @@ public class AgentApprovalService {
   }
 
   public AgentViews.ApprovalResult confirm(CurrentUser actor, long approvalId, String requestId) {
+    return confirm(actor, approvalId, null, requestId);
+  }
+
+  public AgentViews.PendingApproval pending(CurrentUser actor, long approvalId) {
+    AgentAccess.requireBusiness(actor);
+    long runId = resolveRunId(approvalId);
+    return transactions.inTransaction(() -> {
+      lockDecision(runId, approvalId);
+      Context ctx = loadContext(actor, approvalId);
+      if (!ctx.approval().pending() || ctx.run().status() != AgentRunStatus.WAITING_APPROVAL
+          || ctx.call().status() != ToolCallStatus.PENDING_APPROVAL
+          || !OffsetDateTime.now(clock).isBefore(ctx.approval().expiresAt())) throw alreadyDecided();
+      var args = executor.validate(ctx.run(), ctx.call(), reloadFreshActor(actor),
+          ctx.call().arguments(), true);
+      return new AgentViews.PendingApproval(approvalId, ctx.call().id(), ctx.call().toolName(),
+          ctx.approval().expiresAt(), args, WriteArguments.missing(ctx.call().toolName(), args));
+    });
+  }
+
+  private void lockDecision(long runId, long approvalId) {
+    runs.lock(runId).orElseThrow(AgentApprovalService::alreadyDecided);
+    approvals.lock(approvalId).orElseThrow(AgentApprovalService::alreadyDecided);
+  }
+
+  public AgentViews.ApprovalResult confirm(CurrentUser actor, long approvalId,
+                                           Map<String, Object> edited, String requestId) {
     AgentAccess.requireBusiness(actor);
     long runId = resolveRunId(approvalId);
     return locks.withLock(AgentLocks.runKey(runId),
-        () -> confirmLocked(actor, approvalId, requestId));
+        () -> confirmLocked(actor, approvalId, edited, requestId));
   }
 
   public AgentViews.ApprovalResult reject(CurrentUser actor, long approvalId, String note,
@@ -86,7 +113,7 @@ public class AgentApprovalService {
   }
 
   private AgentViews.ApprovalResult confirmLocked(CurrentUser actor, long approvalId,
-                                                  String requestId) {
+                                                  Map<String, Object> edited, String requestId) {
     Context ctx = loadContext(actor, approvalId);
     CurrentUser fresh = reloadFreshActor(actor);
     ToolApproval approval = ctx.approval();
@@ -94,7 +121,8 @@ public class AgentApprovalService {
     AgentRun run = ctx.run();
     OffsetDateTime now = OffsetDateTime.now(clock);
 
-    if (approval.decision() == ApprovalDecision.REJECTED) {
+    if (approval.decision() == ApprovalDecision.REJECTED || call.status() == ToolCallStatus.CANCELLED
+        || run.status() == AgentRunStatus.CANCELLED) {
       throw alreadyDecided();
     }
     if (approval.decision() == null) {
@@ -111,7 +139,7 @@ public class AgentApprovalService {
       ToolCall decisionCall = call;
       try {
         decision = transactions.inTransaction(
-            () -> approveDecisionTx(fresh, decisionApproval, decisionCall, requestId, now));
+            () -> approveDecisionTx(fresh, decisionApproval, decisionCall, requestId, edited));
       } catch (StateRaceException ex) {
         decision = DecisionOutcome.RACE;
       }
@@ -144,6 +172,12 @@ public class AgentApprovalService {
         run = runs.findById(run.id()).orElseThrow(
             () -> new BusinessException(ErrorCode.NOT_FOUND, "运行不存在"));
       }
+    }
+
+    if (approval.approvedArguments() == null) throw alreadyDecided();
+    var requested = executor.validate(run, call, null, edited == null ? call.arguments() : edited, false);
+    if (!WriteArguments.normalize(approval.approvedArguments()).equals(requested)) {
+      throw new BusinessException(ErrorCode.CONFLICT, "确认参数与已批准版本不一致");
     }
 
     // Recovery for a decision committed before the tool row/execution was completed.
@@ -218,21 +252,30 @@ public class AgentApprovalService {
 
   private DecisionOutcome approveDecisionTx(CurrentUser fresh, ToolApproval approval,
                                             ToolCall call, String requestId,
-                                            OffsetDateTime now) {
-    if (!approvals.decideIfPending(approval.id(), ApprovalDecision.APPROVED, now, "")) {
+                                            Map<String, Object> edited) {
+    lockDecision(call.runId(), approval.id());
+    var ctx = loadContext(fresh, approval.id());
+    if (!ctx.approval().pending() || ctx.run().status() != AgentRunStatus.WAITING_APPROVAL
+        || ctx.call().status() != ToolCallStatus.PENDING_APPROVAL) return DecisionOutcome.RACE;
+    var approved = executor.validate(ctx.run(), ctx.call(), reloadFreshActor(fresh),
+        edited == null ? ctx.call().arguments() : edited, false);
+    OffsetDateTime now = OffsetDateTime.now(clock);
+    if (!now.isBefore(ctx.approval().expiresAt())
+        || !approvals.decideIfPending(approval.id(), ApprovalDecision.APPROVED, now, "", approved)) {
       return DecisionOutcome.RACE;
     }
     ToolCall current = toolCalls.findById(call.id()).orElse(null);
     if (current == null || current.status() != ToolCallStatus.PENDING_APPROVAL) {
       throw new StateRaceException();
     }
-    ToolCall approved = current.withStatus(ToolCallStatus.APPROVED, now, "", null, null);
-    if (!toolCalls.updateIfStatus(approved, ToolCallStatus.PENDING_APPROVAL)) {
+    ToolCall approvedCall = current.withStatus(ToolCallStatus.APPROVED, now, "", null, null);
+    if (!toolCalls.updateIfStatus(approvedCall, ToolCallStatus.PENDING_APPROVAL)) {
       throw new StateRaceException();
     }
     audit.append(fresh, new AuditService.Entry(AuditAction.AGENT_TOOL_APPROVED,
         AuditTarget.AGENT_TOOL_CALL, call.id(), call.toolName().wireName(),
-        "确认执行写入工具 " + call.toolName().wireName(), AuditService.Result.SUCCESS,
+        "确认 " + call.toolName().wireName() + " 修改字段 "
+            + WriteArguments.changed(call.arguments(), approved), AuditService.Result.SUCCESS,
         requestId));
     return DecisionOutcome.APPROVED;
   }
@@ -334,6 +377,9 @@ public class AgentApprovalService {
   private DecisionOutcome rejectDecisionTx(CurrentUser fresh, ToolApproval approval,
                                            ToolCall call, String cleanNote, String requestId,
                                            OffsetDateTime now) {
+    lockDecision(call.runId(), approval.id());
+    if (runs.findById(call.runId()).orElseThrow().status() != AgentRunStatus.WAITING_APPROVAL
+        || !OffsetDateTime.now(clock).isBefore(approval.expiresAt())) return DecisionOutcome.RACE;
     if (!approvals.decideIfPending(approval.id(), ApprovalDecision.REJECTED, now, cleanNote)) {
       return DecisionOutcome.RACE;
     }
@@ -414,7 +460,9 @@ public class AgentApprovalService {
   }
 
   private Expired expireOneLocked(long approvalId, OffsetDateTime now) {
+    long ownerRunId = resolveRunId(approvalId);
     return transactions.inTransaction(() -> {
+      lockDecision(ownerRunId, approvalId);
       ToolApproval approval = approvals.findById(approvalId).orElse(null);
       if (approval == null || !approval.pending() || now.isBefore(approval.expiresAt())) {
         return null;
@@ -542,7 +590,8 @@ public class AgentApprovalService {
 
   private void resumeIfWaiting(long runId, String requestId) {
     AgentRun latest = runs.findById(runId).orElse(null);
-    if (latest != null && latest.status() == AgentRunStatus.WAITING_APPROVAL) {
+    if (latest != null && latest.status() == AgentRunStatus.WAITING_APPROVAL
+        && toolCalls.findByRunId(runId).stream().allMatch(c -> c.status().terminal())) {
       resumeTrigger.resume(runId, requestId);
     }
   }
@@ -607,8 +656,7 @@ public class AgentApprovalService {
   }
 
   private static String summaryForNote(String note) {
-    String clean = note == null ? "" : note;
-    return clean.isEmpty() ? "用户取消执行" : "用户取消执行：" + clean;
+    return "用户取消执行";
   }
 
   private static List<Map<String, Object>> refsToMaps(List<ToolReference> refs) {

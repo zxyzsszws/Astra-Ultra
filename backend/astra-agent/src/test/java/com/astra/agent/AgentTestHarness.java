@@ -152,8 +152,9 @@ public final class AgentTestHarness {
     modelConfigs.save(new ModelConfig(0, "https://api.example.test/v1", "stub-model",
         cipher.encrypt(API_KEY), 0.3, 2048, 55, USER_ADMIN, now, now));
     this.registry = new ToolRegistry(List.of(
+        new com.astra.agent.tool.QueryWorkbenchTool(workbench),
         new AnalyzeEventTool(workbench),
-        new SummarizeConversationTool(core, core, clock),
+        new SummarizeConversationTool(core, core, clock, llm, modelConfigService, json, properties),
         new DraftReplyTool(workbench, core, core),
         new CreateQuestionTool(workbench, workbench, core, core),
         new CreateTaskTool(workbench, workbench, core, core)));
@@ -163,7 +164,7 @@ public final class AgentTestHarness {
         promptBuilder, registry, llm, modelConfigService, core, core, properties, locks,
         transactions, clock, json, executor);
     this.approvedToolExecutor = new ApprovedToolExecutor(toolCalls, runs, registry, traces, core,
-        core, locks, transactions, clock);
+        core, locks, transactions, clock, approvals, skills);
     this.approvalService = new AgentApprovalService(approvals, toolCalls, runs, traces, core,
         approvedToolExecutor, core, runtime, locks, transactions, properties, clock);
     this.chatService = new AgentChatService(sessions, messages, runs, traceEvents, toolCalls,
@@ -187,8 +188,15 @@ public final class AgentTestHarness {
   }
 
   public AgentViews.RunCreated startRun(long sessionId, String content) {
-    return chatService.createRun(core.requireCurrent(), sessionId, content, List.of(), null,
+    return chatService.createRun(core.requireCurrent(), sessionId, content, null, null,
         "req_test_run");
+  }
+
+  public AgentViews.RunCreated startWithEvidence(long id, String text) {
+    return startRun(id, text, List.of(
+        new AgentContextRef(com.astra.agent.session.AgentContextRefType.EVENT, 2),
+        new AgentContextRef(com.astra.agent.session.AgentContextRefType.MESSAGE, 803),
+        new AgentContextRef(com.astra.agent.session.AgentContextRefType.MESSAGE, 804)), null);
   }
 
   public AgentViews.RunCreated startRun(long sessionId, String content,
@@ -453,6 +461,27 @@ public final class AgentTestHarness {
       return List.copyOf(filtered);
     }
 
+    private List<Message> snapshot;
+    public int pages;
+    public Runnable afterPage = () -> {};
+
+    @Override
+    public MessageQuery.Page visiblePage(CurrentUser actor, long conversationId,
+        OffsetDateTime from, OffsetDateTime to, String cursor, int limit) {
+      requireReadable(actor, conversationId);
+      if (cursor == null) {
+        snapshot = visibleMessages(actor, conversationId, Set.of(), from, to, 0).stream()
+            .sorted(Comparator.comparing(Message::sentAt).thenComparingLong(Message::id).reversed())
+            .toList();
+      }
+      int start = cursor == null ? 0 : Integer.parseInt(cursor);
+      int end = Math.min(snapshot.size(), start + limit);
+      pages++;
+      afterPage.run();
+      return new MessageQuery.Page(snapshot.subList(start, end),
+          end == snapshot.size() ? null : String.valueOf(end), end < snapshot.size());
+    }
+
     @Override
     public MessageCommand.Result send(CurrentUser actor, MessageCommand.Send command) {
       sendCount++;
@@ -498,8 +527,28 @@ public final class AgentTestHarness {
           "已定位空调故障", "更换压缩机", List.of(q), List.of(t), List.of(803L, 804L)));
     }
 
+    public final List<List<Long>> overviewBatches = new ArrayList<>();
+    public int analyses;
+
+    @Override
+    public Page queryWorkbench(CurrentUser actor, Criteria criteria) {
+      var event = events.get(EVENT_ID);
+      var task = event.tasks().get(0);
+      var fact = new Fact("TASK", task.id(), task.code(), event.id(), task.text(), task.status());
+      return new Page(List.of(fact), criteria.page(), criteria.pageSize(), 1, new Counts(1, 0, 1, 1));
+    }
+
+    @Override
+    public List<EventOverview> eventOverviews(CurrentUser actor, List<Long> ids) {
+      overviewBatches.add(List.copyOf(ids));
+      return ids.stream().filter(events::containsKey).map(events::get)
+          .map(e -> new EventOverview(e.id(), e.code(), e.title(), "", "", e.progressSummary(),
+              e.nextStep(), null, e.questions().size(), 0, e.tasks().size(), 0, List.of())).toList();
+    }
+
     @Override
     public Event analyzeEvent(CurrentUser actor, long eventId) {
+      analyses++;
       if (actor == null || actor.role() == CurrentUser.Role.ADMIN) {
         throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问事件");
       }
@@ -770,6 +819,7 @@ public final class AgentTestHarness {
   // ---- In-memory repositories -------------------------------------------------------------
 
   public final class InMemorySessions implements AgentSessionRepository {
+    public void lockUserSessions(long userId) {}
     private long seq;
     private final Map<Long, AgentSession> data = new LinkedHashMap<>();
 
@@ -858,6 +908,15 @@ public final class AgentTestHarness {
   }
 
   public final class InMemoryRuns implements AgentRunRepository {
+    public Optional<AgentRun> lock(long id) { return findById(id); }
+
+    public List<AgentRun> activeRuns() {
+      return data.values().stream().filter(r -> r.status().active()).toList();
+    }
+
+    public Optional<AgentRun> active(long userId, boolean forUpdate) {
+      return activeRuns().stream().filter(r -> r.userId() == userId).findFirst();
+    }
     private long seq;
     private final Map<Long, AgentRun> data = new LinkedHashMap<>();
 
@@ -1024,8 +1083,10 @@ public final class AgentTestHarness {
     }
 
     @Override
+    public Optional<ToolApproval> lock(long id) { return findById(id); }
+
     public boolean decideIfPending(long id, ApprovalDecision decision, OffsetDateTime decidedAt,
-                                   String note) {
+                                   String note, Map<String, Object> args) {
       if (failDecideRemaining > 0) {
         failDecideRemaining--;
         return false;
@@ -1034,7 +1095,7 @@ public final class AgentTestHarness {
       if (existing == null || !existing.pending()) {
         return false;
       }
-      data.put(id, existing.decided(decision, decidedAt, note));
+      data.put(id, existing.decided(decision, decidedAt, note, args));
       return true;
     }
 

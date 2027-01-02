@@ -193,10 +193,10 @@ public class DraftReplyTool implements ToolHandler {
     }
     if (context != null) {
       if (!text.isEmpty()) text.append("，");
-      text.append("context=").append(ToolArgs.truncate(context, 40));
+      text.append("已指定上下文");
     }
     String purpose = ToolArgs.optString(arguments, "purpose");
-    if (purpose != null) text.append("，purpose=").append(ToolArgs.truncate(purpose, 60));
+    if (purpose != null) text.append("，已指定用途");
     return text.toString();
   }
 }

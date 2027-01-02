@@ -113,7 +113,7 @@ class AgentSseTest {
     AgentTestHarness h = new AgentTestHarness();
     AgentViewsHolder.Views views = new AgentViewsHolder.Views(h);
     h.llm.enqueueToolCall("cq", "create_question",
-        "{\"eventId\":2,\"title\":\"等待审批\",\"questionText\":\"是否创建？\","
+        "{\"title\":\"等待审批\",\"questionText\":\"是否创建？\","
             + "\"sourceMessageIds\":[]}");
     AgentViewsHolder.RunHandle created = views.start("实时流");
     long runId = created.runId();

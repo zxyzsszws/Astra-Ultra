@@ -5,7 +5,17 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /** Runtime limits for the single Agent runtime. */
 @ConfigurationProperties(prefix = "astra.agent")
 public class AgentProperties {
-  private int maxSteps = 8;
+  private int maxSteps = 16;
+  private int summaryTimeoutSeconds = 900;
+  private int summaryContextTokens = 8192;
+  private int summaryMaxCalls = 2048;
+
+  public int getSummaryTimeoutSeconds() { return Math.min(900, summaryTimeoutSeconds); }
+  public void setSummaryTimeoutSeconds(int seconds) { summaryTimeoutSeconds = seconds; }
+  public int getSummaryContextTokens() { return summaryContextTokens; }
+  public void setSummaryContextTokens(int tokens) { summaryContextTokens = tokens; }
+  public int getSummaryMaxCalls() { return summaryMaxCalls; }
+  public void setSummaryMaxCalls(int calls) { summaryMaxCalls = calls; }
   private int runTimeoutSeconds = 120;
   private int approvalTtlMinutes = 10;
   private int threadPoolSize = 4;

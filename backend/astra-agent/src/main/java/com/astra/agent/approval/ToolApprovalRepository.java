@@ -12,7 +12,14 @@ public interface ToolApprovalRepository {
   Optional<ToolApproval> findByToolCallId(long toolCallId);
 
   /** Atomic single-decision update; returns false when already decided. */
-  boolean decideIfPending(long id, ApprovalDecision decision, OffsetDateTime decidedAt, String note);
+  default boolean decideIfPending(long id, ApprovalDecision decision, OffsetDateTime decidedAt, String note) {
+    return decideIfPending(id, decision, decidedAt, note, null);
+  }
+
+  boolean decideIfPending(long id, ApprovalDecision decision, OffsetDateTime decidedAt,
+                          String note, java.util.Map<String, Object> approved);
+
+  Optional<ToolApproval> lock(long id);
 
   List<ToolApproval> findPendingExpired(OffsetDateTime now);
 

@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
-/** Fixed registry containing exactly the five reviewed P0 tools. */
+/** Fixed registry containing exactly the six reviewed P0 tools. */
 @Component
 public class ToolRegistry {
   private final Map<ToolName, ToolHandler> handlers = new EnumMap<>(ToolName.class);

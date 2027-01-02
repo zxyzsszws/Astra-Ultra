@@ -93,7 +93,8 @@ class EventContextTest {
     }
     h.llm.enqueueToolCall("q", "analyze_event", "{\"questionId\":20}");
     h.llm.enqueueText("已读取问题");
-    long id = h.startRun(h.newSession().id(), "问题").runId();
+    long id = h.startRun(h.newSession().id(), "问题",
+        List.of(new AgentContextRef(AgentContextRefType.QUESTION, 20)), null).runId();
     assertThat(h.toolCalls.findByRunId(id).get(0).status()).isEqualTo(ToolCallStatus.SUCCEEDED);
   }
 }
