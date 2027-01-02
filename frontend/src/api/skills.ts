@@ -15,10 +15,16 @@ export type SkillToolDefinition = {
 }
 
 /**
- * P0 exposes the five tools from the contract. This is display metadata only;
+ * Iter 3 exposes the six tools from the contract. This is display metadata only;
  * the server remains the source of truth for the whitelist and permissions.
  */
 export const skillToolDefinitions: readonly SkillToolDefinition[] = [
+  {
+    name: 'query_workbench',
+    label: '工作台查询',
+    kind: '只读',
+    description: '查询当前账号可见的事件、问题、任务与消息证据',
+  },
   {
     name: 'analyze_event',
     label: '事件分析',

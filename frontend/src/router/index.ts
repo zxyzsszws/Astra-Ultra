@@ -6,6 +6,7 @@ import {
   type RouterHistory,
 } from 'vue-router'
 import type { Pinia } from 'pinia'
+import { useWorkspace, tabFor, tabLimit } from '../stores/workspace'
 import { useAuth } from '../stores/auth'
 import type { components } from '../api/generated'
 import LoginView from '../views/LoginView.vue'
@@ -42,7 +43,7 @@ export function loginDestination(
     const target = router.resolve(redirect)
     if (target.meta.area !== 'account' && allowed(target.meta.area, role)) return target.fullPath
   }
-  return role === 'ADMIN' ? '/admin/users' : '/work'
+  return role === 'ADMIN' ? '/admin/users' : '/messages'
 }
 
 export function createAppRouter(pinia: Pinia, history: RouterHistory = createWebHistory()) {
@@ -68,6 +69,7 @@ export function createAppRouter(pinia: Pinia, history: RouterHistory = createWeb
         component: () => import('../views/DirectoryView.vue'),
         meta: { title: '通讯录', area: 'business' },
       },
+      { path: '/new', component: () => import('../views/NewPage.vue'), meta: { area: 'business', title: '新标签页' } },
       section('/review', '工作回顾', 'manager'),
       section('/dashboard', '数据看板', 'manager'),
       {
@@ -104,7 +106,20 @@ export function createAppRouter(pinia: Pinia, history: RouterHistory = createWeb
       return { path: '/403', query: { area: to.meta.area } }
     }
   })
-  router.afterEach((to, _from, failure) => {
+  const workspace = useWorkspace(pinia)
+  router.beforeResolve((to, from) => {
+    if (!auth.user || auth.user.role === 'ADMIN') return
+    const tab = tabFor(to.fullPath)
+    if (!tab || workspace.tabs.some(t => t.key === tab.key)) return
+    if (workspace.tabs.length >= tabLimit && workspace.active !== 'new') {
+      workspace.notice = '已打开 10 个页面，请先关闭一个标签'
+      return from.matched.length ? false : '/messages'
+    }
+  })
+  router.afterEach((to, from, failure) => {
+    if (!failure && auth.user && auth.user.role !== 'ADMIN' && tabFor(to.fullPath)) {
+      workspace.visit(to.fullPath, !!from.matched.length)
+    }
     if (!failure) document.title = (to.meta.title ?? '协同办公') + ' · Astra'
   })
   return router

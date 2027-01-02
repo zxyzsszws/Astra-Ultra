@@ -11,22 +11,24 @@ import MessageHistory from './MessageHistory.vue'
 import MessageComposer from './MessageComposer.vue'
 import ProfileCard from './ProfileCard.vue'
 import RelatedQuestions from './RelatedQuestions.vue'
-import { useAgentEntry } from '../composables/agentEntry'
+import { dropPrefix } from '../stores/sessionState'
 
 type S = components['schemas']
 const props = defineProps<{
   id: number
   summary?: S['ConversationSummary']
   backQuery: Record<string, string | number>
+  backPath?: string
   anchorId?: number
   embedded?: boolean
   question?: Pick<S['Question'], 'id' | 'code'>
 }>()
-const { summarize } = useAgentEntry()
 const emit = defineEmits<{
   updated: []
   sent: [message: S['Message']]
   forbidden: []
+  revoked: [id: number]
+  authorized: [id: number]
   answered: []
 }>()
 const auth = useAuth()
@@ -51,9 +53,15 @@ const quoteKey = computed(() =>
 const replying = ref(false)
 const restricted = ref(false)
 const sending = computed(() => !!composer.value?.sending)
-defineExpose({ sending })
+defineExpose({ sending, revalidate: load })
 const readMode = computed(() => props.embedded && !replying.value)
+const readOnly = computed(() => conversation.value?.canSend !== true || props.summary?.canSend === false)
 const anchor = computed(() => (props.anchorId ? history.value?.find(props.anchorId) : undefined))
+const anchorReturnLabel = computed(() => {
+  if (props.backPath?.startsWith('/work/event/')) return '返回事件'
+  if (props.backPath?.startsWith('/work/question/')) return '返回问题'
+  return '返回会话列表'
+})
 const replyButton = ref<HTMLButtonElement>()
 const notice = ref('')
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
@@ -95,11 +103,13 @@ function deny(scope: 'stream' | 'conversation') {
   for (const key of Object.keys(quotes.value)) {
     if (key.startsWith(prefix)) delete quotes.value[key]
   }
+  if (props.embedded) dropPrefix(scope === 'stream' ? 'chat:' : `chat:${props.id}:`)
   replying.value = false
   info.value = false
   profile.value = undefined
   failure.value = '当前账号无权查看此会话。'
   if (scope === 'stream') emit('forbidden')
+  else emit('revoked', props.id)
 }
 
 async function load() {
@@ -116,13 +126,17 @@ async function load() {
   profile.value = undefined
   try {
     const data = await conversationDetail(token, props.id, signal)
-    if (!signal.aborted && auth.token === token) conversation.value = data
+    if (!signal.aborted && auth.token === token) {
+      conversation.value = data
+      emit('authorized', data.id)
+    }
   } catch (error) {
     if (signal.aborted || token !== auth.token) return
     const status = error instanceof ApiError ? error.status : 0
     if (status === 401) {
       auth.clear()
-      await router.replace({ name: 'login', query: { reason: 'expired' } })
+      if (router.currentRoute.value.path === '/messages')
+        await router.replace({ name: 'login', query: { reason: 'expired' } })
     } else if ([403, 404].includes(status)) deny('conversation')
     else failure.value = '会话信息加载失败'
   }
@@ -168,7 +182,7 @@ onBeforeUnmount(() => {
       <RouterLink
         v-if="!embedded"
         class="back"
-        :to="{ path: '/messages', query: backQuery }"
+        :to="backPath || { path: '/messages', query: backQuery }"
         aria-label="返回会话列表"
         ><AppIcon name="arrow"
       /></RouterLink>
@@ -184,15 +198,6 @@ onBeforeUnmount(() => {
         </small>
         <div class="room-actions">
           <button
-            v-if="!embedded"
-            type="button"
-            aria-label="AI 总结"
-            title="AI 总结"
-            @click="summarize({ ...conversation, name: title })"
-          >
-            <AppIcon name="spark" />
-          </button>
-          <button
             ref="infoButton"
             type="button"
             aria-label="会话信息"
@@ -207,6 +212,11 @@ onBeforeUnmount(() => {
       </template>
       <h2 v-else>会话</h2>
     </header>
+    <div v-if="!embedded && anchorId && conversation" class="anchor-banner" role="status">
+      <span>已定位引用的原消息</span>
+      <span aria-hidden="true">·</span>
+      <RouterLink :to="backPath || { path: '/messages', query: backQuery }">{{ anchorReturnLabel }}</RouterLink>
+    </div>
     <div v-if="restricted && embedded" role="alert" class="restricted">
       <strong>无权查看该会话</strong>
       <p>你已不是该会话成员，或会话不存在。原消息内容不会显示。</p>
@@ -222,7 +232,7 @@ onBeforeUnmount(() => {
         ref="history"
         :conversation-id="id"
         :anchor-id="anchorId"
-        :read-mode="readMode"
+        :read-mode="readMode || readOnly"
         :embedded="embedded"
         @quote="quotes[quoteKey] = $event"
         @profile="profile = $event"
@@ -240,7 +250,7 @@ onBeforeUnmount(() => {
           v-if="readMode"
           ref="replyButton"
           class="primary"
-          :disabled="!!anchorId && !anchor"
+          :disabled="(!!anchorId && !anchor) || readOnly"
           @click="beginReply"
         >
           去回复
@@ -253,6 +263,8 @@ onBeforeUnmount(() => {
         :key="quoteKey"
         ref="composer"
         :conversation="conversation"
+        :target-name="title"
+        :readonly="readOnly"
         :embedded="embedded"
         :question-id="question?.id"
         :quote="quotes[quoteKey] ?? null"
@@ -310,6 +322,21 @@ onBeforeUnmount(() => {
 .restricted p {
   margin: var(--space-6) 0 0;
   color: inherit;
+}
+.anchor-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: 38px;
+  padding: var(--space-6) var(--space-16);
+  border-bottom: 1px solid var(--color-border-default);
+  color: var(--color-text-secondary);
+  background: var(--color-brand-primary-soft);
+  font-size: var(--font-size-12-5);
+}
+.anchor-banner a {
+  color: var(--color-text-link);
+  font-weight: 600;
 }
 header .viewer {
   flex: 0 1 auto;

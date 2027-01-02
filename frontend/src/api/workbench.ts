@@ -52,18 +52,37 @@ type Detail = S['WorkbenchDetail']
 const numberId = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0
 const ids = (value: unknown) => Array.isArray(value) && value.every(numberId)
 const brief = (value: unknown) => isRecord(value) && numberId(value.id) && typeof value.name === 'string'
+const nullableString = (value: unknown) => value === null || typeof value === 'string'
+const status = (value: unknown): value is S['QuestionStatus'] =>
+  typeof value === 'string' && Object.prototype.hasOwnProperty.call(questionLabels, value)
+
+function todo(value: unknown): value is S['PersonalTodo'] {
+  return (
+    isRecord(value) &&
+    numberId(value.id) &&
+    numberId(value.userId) &&
+    numberId(value.taskId) &&
+    typeof value.text === 'string' &&
+    nullableString(value.dueDate) &&
+    typeof value.createdAt === 'string' &&
+    typeof value.updatedAt === 'string'
+  )
+}
 function question(value: unknown) {
   return (
     isRecord(value) &&
     numberId(value.id) &&
     typeof value.code === 'string' &&
+    (value.eventId === null || numberId(value.eventId)) &&
+    (value.eventCode === null || typeof value.eventCode === 'string') &&
     typeof value.title === 'string' &&
     typeof value.questionText === 'string' &&
     brief(value.askedBy) &&
     typeof value.askedAt === 'string' &&
     (value.assignee == null || brief(value.assignee)) &&
-    typeof value.status === 'string' &&
-    Object.prototype.hasOwnProperty.call(questionLabels, value.status) &&
+    status(value.status) &&
+    typeof value.kind === 'string' &&
+    typeof value.topic === 'string' &&
     ids(value.sourceMessageIds) &&
     Array.isArray(value.replies) &&
     value.replies.every(
@@ -82,8 +101,11 @@ function isDetail(data: unknown, path: Path): data is Detail {
     !isRecord(data) ||
     data.itemId !== path.itemId ||
     data.itemType !== path.itemType ||
+    (data.eventId !== null && !numberId(data.eventId)) ||
     typeof data.code !== 'string' ||
     typeof data.title !== 'string' ||
+    (data.state !== undefined && typeof data.state !== 'string') ||
+    (data.updatedAt !== undefined && typeof data.updatedAt !== 'string') ||
     typeof data.nextStep !== 'string' ||
     typeof data.ownerName !== 'string' ||
     typeof data.related !== 'boolean' ||
@@ -91,6 +113,7 @@ function isDetail(data: unknown, path: Path): data is Detail {
     !data.pendingTags.every((tag) => typeof tag === 'string') ||
     !isRecord(data.progress) ||
     typeof data.progress.summary !== 'string' ||
+    nullableString(data.progress.evidenceTime) === false ||
     !ids(data.progress.messageIds) ||
     !Array.isArray(data.sources) ||
     !data.sources.every(
@@ -119,8 +142,10 @@ function isDetail(data: unknown, path: Path): data is Detail {
         typeof task.code === 'string' &&
         (task.status === 'ASSIGNED' || task.status === 'COMPLETED' || task.status === 'UNCONFIRMED') &&
         typeof task.text === 'string' &&
+        typeof task.dueText === 'string' &&
         ids(task.sourceMessageIds) &&
-        (task.owner == null || brief(task.owner)),
+        (task.owner == null || brief(task.owner)) &&
+        (task.personalTodo == null || todo(task.personalTodo)),
     ) &&
     data.evidence.every(
       (e) =>
@@ -128,8 +153,14 @@ function isDetail(data: unknown, path: Path): data is Detail {
         numberId(e.id) &&
         numberId(e.messageId) &&
         numberId(e.conversationId) &&
-        typeof e.summary === 'string' &&
+        numberId(e.senderId) &&
         typeof e.messageCode === 'string' &&
+        typeof e.conversationName === 'string' &&
+        typeof e.senderName === 'string' &&
+        typeof e.sentAt === 'string' &&
+        typeof e.summary === 'string' &&
+        typeof e.stage === 'string' &&
+        typeof e.kind === 'string' &&
         (e.useType === 'NORMAL' || e.useType === 'CONTEXT_ONLY'),
     )
   )

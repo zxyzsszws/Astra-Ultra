@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Small deterministic JSON-Schema subset validator for the five tool contracts.
+ * Small deterministic JSON-Schema subset validator for the tool contracts.
  * Supports object/array/string/integer/number/boolean, required, properties,
  * additionalProperties=false, enum, min/maxLength, minimum/maximum, items, min/maxItems
  * and nullable=true. Avoids adding an unapproved dependency.
@@ -68,7 +68,7 @@ public final class ToolArgumentValidator {
     if (Boolean.FALSE.equals(schema.get("additionalProperties"))) {
       for (String key : object.keySet()) {
         if (!properties.containsKey(key)) {
-          throw new ToolValidationException("不支持的参数 " + key);
+          throw new ToolValidationException("包含不支持的参数");
         }
       }
     }
@@ -118,14 +118,12 @@ public final class ToolArgumentValidator {
   }
 
   private static void validateInteger(Map<String, Object> schema, Object value, String path) {
-    if (!(value instanceof Number number)) {
+    if (!(value instanceof Long || value instanceof Integer || value instanceof Short
+        || value instanceof Byte || value instanceof Double d && Math.abs(d) < 9_007_199_254_740_992L
+            && d == Math.rint(d))) {
       throw new ToolValidationException(path + " 必须为整数");
     }
-    double d = number.doubleValue();
-    if (Double.isNaN(d) || Double.isInfinite(d) || d != Math.rint(d)) {
-      throw new ToolValidationException(path + " 必须为整数");
-    }
-    validateRange(schema, d, path);
+    validateRange(schema, ((Number) value).longValue(), path);
   }
 
   private static void validateNumber(Map<String, Object> schema, Object value, String path) {

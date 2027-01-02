@@ -47,6 +47,10 @@ for (const width of [1440, 1024]) {
         restored++
         return ok(profile())
       }
+      if (path === '/api/agent/runs/active' && role !== 'ADMIN') return ok(null)
+      if (path === '/api/agent/sessions' && role !== 'ADMIN') return ok({ items: [], page: 1, pageSize: 20, total: 0 })
+      if (path === '/api/conversations' && role !== 'ADMIN') return ok({ items: [], page: 1, pageSize: 20, total: 0 })
+      if (path === '/api/chat/stream' && role !== 'ADMIN') return route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' })
       if (path === '/api/auth/logout') return ok(null)
       if (path === '/api/admin/users' && role === 'ADMIN') {
         return ok({
@@ -82,13 +86,15 @@ for (const width of [1440, 1024]) {
       await page.keyboard.press('Enter')
     }
     await login()
-    await expect(page).toHaveURL(/\/work$/)
+    await expect(page).toHaveURL(/\/messages$/)
     const nav = page.getByRole('navigation', { name: '主导航' })
-    await expect(nav.getByRole('link')).toHaveCount(3)
-    await expect(nav.getByRole('link', { name: '通讯录' })).toBeVisible()
-    await expect(nav.getByRole('link', { name: '消息' })).toBeVisible()
+    await expect(nav.getByRole('tab', { name: '消息' })).toHaveAttribute('aria-selected', 'true')
+    await nav.getByRole('button', { name: '新建标签页' }).click()
+    await expect(page.getByRole('link', { name: /通讯录/ })).toBeVisible()
+    await page.getByRole('link', { name: /工作台/ }).click()
+    await expect(page).toHaveURL(/\/work$/)
     await page.reload()
-    await expect(nav.getByRole('link', { name: '工作台' })).toHaveAttribute('aria-current', 'page')
+    await expect(nav.getByRole('tab', { name: '工作台' })).toHaveAttribute('aria-selected', 'true')
     expect(restored).toBe(1)
     await capture(page, 'ops')
     await page.goto('/admin/users')

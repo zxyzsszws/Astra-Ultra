@@ -1,10 +1,11 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { agentApi } from '../api/agent'
-import { ApiError } from '../api/client'
+import { ApiError, isRecord } from '../api/client'
 import { streamAgent } from '../sse/agent'
 import { useAuth } from '../stores/auth'
+import { dropPrefix, dropState, readState, writeState } from '../stores/sessionState'
 import type { components } from '../api/generated'
-import { describeRef, type AgentEntry } from './agentEntry'
+import { describeRef, type AgentEntry, type ContextChip } from './agentEntry'
 
 type S = components['schemas']
 type Run = S['AgentRunDetail']
@@ -12,6 +13,25 @@ type Message = S['AgentMessage']
 type Session = S['AgentSession']
 const live = (run: S['AgentRunSummary']) => run.status === 'RUNNING' || run.status === 'WAITING_APPROVAL'
 const empty = (): AgentEntry => ({ content: '', chips: [] })
+const isContextType = (value: unknown): value is S['AgentContextRefType'] =>
+  value === 'EVENT' || value === 'QUESTION' || value === 'CONVERSATION' || value === 'MESSAGE'
+function restoreDraft(value: unknown): AgentEntry {
+  if (!isRecord(value)) return empty()
+  const content = typeof value.content === 'string' ? value.content.slice(0, 500) : ''
+  const chips: ContextChip[] = []
+  if (Array.isArray(value.chips)) {
+    const seen = new Set<string>()
+    for (const candidate of value.chips) {
+      if (!isRecord(candidate) || !isContextType(candidate.type) || typeof candidate.id !== 'number' || !Number.isSafeInteger(candidate.id) || candidate.id <= 0) continue
+      const key = `${candidate.type}:${candidate.id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      chips.push(describeRef({ type: candidate.type, id: candidate.id }))
+      if (chips.length === 20) break
+    }
+  }
+  return { content, chips }
+}
 function explain(error: unknown) {
   if (error instanceof ApiError) {
     if ([403, 404].includes(error.status)) return '无权访问该对象，或内容已不存在。'
@@ -29,7 +49,9 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
   const lifetime = new AbortController()
   const { signal } = lifetime
   const drafts = new Map<number, AgentEntry>()
-  const draft = ref(entry ?? empty())
+  const persistedSessionId = readState<number>('agent:session', 0)
+  const draftKey = (id = 0) => 'agent:draft:' + id
+  const draft = ref(entry ?? (persistedSessionId ? empty() : restoreDraft(readState<unknown>(draftKey(), null))))
   const current = shallowRef<Session>()
   const sessions = shallowRef<Session[]>([])
   const messages = shallowRef<Message[]>([])
@@ -38,7 +60,6 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
   const loading = ref(false)
   const older = ref<number | null>(null)
   const stopping = ref(false)
-  const deciding = ref(false)
   const disconnected = ref(false)
   const warning = ref('')
   const listError = ref(false)
@@ -49,7 +70,7 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
   const historyErrors = ref(new Set<number>())
   const active = computed(() => Object.values(runs.value).find((r) => live(r.run)))
   const locked = computed(
-    () => staleAuth() || !!active.value || pending.value || loading.value || deciding.value || stopping.value,
+    () => staleAuth() || !!active.value || pending.value || loading.value || stopping.value,
   )
   const count = computed(() => Array.from(draft.value.content).length)
   const ready = computed(
@@ -87,6 +108,8 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
       sessions.value = sessions.value.filter((session) => session.id !== id)
     }
     draft.value = empty()
+    dropState('agent:session')
+    dropState(draftKey(id))
     warning.value = explain(error)
     return true
   }
@@ -99,6 +122,7 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
       drafts.clear()
       sessions.value = []
       draft.value = empty()
+      dropPrefix('agent:')
       warning.value = '登录状态已变更，请重新打开 AI 助手。'
     },
   )
@@ -106,6 +130,8 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
     if (locked.value) return
     reset()
     draft.value = empty()
+    dropState('agent:session')
+    dropState(draftKey())
   }
   async function list(next = false) {
     if (loadingList.value || staleAuth()) return
@@ -135,7 +161,9 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
       if (id === current.value?.id || id === retrySession.value) {
         reset()
         draft.value = empty()
+        dropState('agent:session')
       }
+      dropState(draftKey(id))
       drafts.delete(id)
       sessions.value = sessions.value.filter((s) => s.id !== id)
       await list()
@@ -211,7 +239,7 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
     if (locked.value || (append && !older.value)) return
     if (!append) {
       reset()
-      draft.value = drafts.get(id) ?? empty()
+      draft.value = empty()
     }
     loading.value = true
     const scope = sessionScope.signal
@@ -220,6 +248,11 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
       if (scope.aborted || staleAuth()) return
       if (data.session.id !== id) throw new ApiError(500)
       current.value = data.session
+      if (!append) {
+        const stored = readState<unknown>(draftKey(id), null)
+        draft.value = drafts.get(id) ?? restoreDraft(stored ?? { chips: data.session.contextRefs })
+      }
+      writeState('agent:session', id)
       older.value = data.nextBeforeMessageId
       messages.value = Array.from(
         new Map([...data.messages, ...messages.value].map((m) => [m.id, m])).values(),
@@ -246,13 +279,35 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
       loading.value = false
     }
   }
-  async function init() {
-    if (entry) return
-    if (resumeId) return select(resumeId)
+  async function init(conflict = false) {
+    if (!conflict && entry) return
+    if (!conflict && resumeId) return select(resumeId)
     loading.value = true
-    await list()
+    let activeRun: S['AgentRunSummary'] | null = null
+    try {
+      activeRun = await agentApi.active(token, signal)
+    } catch (error) {
+      if (discardUnavailable(error)) {
+        loading.value = false
+        return
+      }
+    }
+    if (activeRun && !signal.aborted && !staleAuth()) {
+      loading.value = false
+      await select(activeRun.sessionId)
+      if (!signal.aborted && !staleAuth() && current.value?.id === activeRun.sessionId && !runs.value[activeRun.id]) {
+        runs.value[activeRun.id] = { run: activeRun, traceEvents: [], toolCalls: [] }
+        await loadRun(activeRun.id)
+      }
+      loading.value = false
+      return
+    }
     loading.value = false
-    if (!signal.aborted && !staleAuth() && sessions.value[0]) await select(sessions.value[0].id)
+    if (signal.aborted || staleAuth()) return
+    if (conflict) {
+      warning.value = '上一条回答仍在进行中，请重新同步会话。'
+      retrySession.value = current.value?.id
+    } else if (Number.isSafeInteger(persistedSessionId) && persistedSessionId > 0) await select(persistedSessionId)
   }
   async function send() {
     if (!ready.value) return
@@ -269,7 +324,12 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
           signal,
         ))
       if (signal.aborted || staleAuth()) return
+      if (!current.value) {
+        dropState(draftKey())
+        writeState(draftKey(session.id), { content, chips: contextRefs })
+      }
       current.value = session
+      writeState('agent:session', session.id)
       const { runId, userMessageId, sessionId } = await agentApi.start(
         token,
         session.id,
@@ -289,7 +349,7 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
         toolCalls: [],
       }
       drafts.delete(session.id)
-      draft.value = empty()
+      draft.value = { content:'', chips: draft.value.chips }
       sessions.value = [
         { ...session, updatedAt: createdAt },
         ...sessions.value.filter((s) => s.id !== session.id),
@@ -298,8 +358,12 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
     } catch (error) {
       if (staleAuth()) return
       warning.value = explain(error)
-      if (error instanceof ApiError && error.code === 'AGENT_RUN_ACTIVE')
-        retrySession.value = current.value?.id
+      if (error instanceof ApiError && error.code === 'AGENT_RUN_ACTIVE') {
+        pending.value = false
+        await init(true)
+      } else if (error instanceof ApiError && [401,403,404].includes(error.status)) {
+        discardUnavailable(error)
+      }
     } finally {
       pending.value = false
     }
@@ -320,7 +384,7 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
   }
   async function stop() {
     const run = active.value?.run
-    if (!run || stopping.value || deciding.value || loading.value) return
+    if (!run || stopping.value || loading.value) return
     stopping.value = true
     try {
       const result = await agentApi.cancel(token, run.id, signal)
@@ -344,44 +408,22 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
       stopping.value = false
     }
   }
-  async function decide(id: number, approve: boolean) {
-    const detail = active.value
-    if (
-      !detail ||
-      detail.run.status !== 'WAITING_APPROVAL' ||
-      deciding.value ||
-      stopping.value ||
-      loading.value ||
-      disconnected.value
-    )
-      return
-    const approval = [...detail.traceEvents]
-      .reverse()
-      .find((e) => e.type === 'approval_required' || e.type === 'approval_decided')
-    if (approval?.type !== 'approval_required' || approval.payload.approvalId !== id) return
-    if (!(Date.parse(approval.payload.expiresAt) > Date.now())) return sync()
-    deciding.value = true
-    warning.value = ''
-    try {
-      const decision = await agentApi.decide(token, id, approve, signal)
-      if (signal.aborted || staleAuth()) return
-      if (decision.approvalId !== id || decision.toolCallId !== approval.payload.toolCallId)
-        throw new ApiError(500)
-      if (detail.run.status === 'WAITING_APPROVAL') await sync()
-    } catch (error) {
-      if (!signal.aborted && !staleAuth()) {
-        await sync()
-        if (signal.aborted || warning.value) return
-        const latest = runs.value[detail.run.id]
-        const decided = latest?.traceEvents.some(event => event.type === 'approval_decided' && event.payload.approvalId === id)
-        if (decided) warning.value = '该请求已经处理，已同步最新状态。'
-        else if (latest && !live(latest.run)) warning.value = '本次运行已结束，请先核实执行结果。'
-        else warning.value = explain(error)
+  watch(
+    draft,
+    (value) => {
+      if (staleAuth() || signal.aborted) return
+      const key = draftKey(current.value?.id)
+      if (!current.value && !value.content && !value.chips.length) {
+        if (!loading.value) dropState(key)
+        return
       }
-    } finally {
-      deciding.value = false
-    }
-  }
+      writeState(key, {
+        content: value.content,
+        chips: value.chips.slice(0, 20).map(({ type, id }) => ({ type, id })),
+      })
+    },
+    { deep: true },
+  )
   return {
     current,
     draft,
@@ -396,7 +438,6 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
     pending,
     loading,
     stopping,
-    deciding,
     warning,
     disconnected,
     moreSessions,
@@ -411,7 +452,6 @@ export function useAgentSession(entry?: AgentEntry, resumeId?: number) {
     remove,
     send,
     stop,
-    decide,
     sync,
     loadRun,
     recoverQuestion,

@@ -6,6 +6,7 @@ import { ApiError } from '../api/client'
 import { createIdempotencyKey, sendMessage } from '../api/send'
 import { createReplyIdempotencyKey, replyInWorkbench } from '../api/reply'
 import { useAuth } from '../stores/auth'
+import { dropState, readState, writeState } from '../stores/sessionState'
 
 type Schemas = components['schemas']
 type ConversationDetail = Schemas['ConversationDetail']
@@ -15,6 +16,7 @@ type SendMessageRequest = Schemas['SendMessageRequest']
 const props = withDefaults(
   defineProps<{
     conversation: ConversationDetail
+    targetName?: string
     quote?: Message | null
     readonly?: boolean
     embedded?: boolean
@@ -50,6 +52,7 @@ const errorMessage = ref('')
 const validationMessage = ref('')
 const sending = ref(false)
 const drafts = inject<Map<string, DraftState>>('messageDrafts', new Map<string, DraftState>())
+const revokeChatRoom = inject<((id: number) => void) | undefined>('revokeChatRoom', undefined)
 let disposed = false
 onBeforeUnmount(() => {
   disposed = true
@@ -57,12 +60,12 @@ onBeforeUnmount(() => {
 
 const draftKey = computed(() =>
   [
-    auth.user?.id ?? 'anonymous',
-    props.conversation.id,
+    `chat:${props.conversation.id}`,
     props.embedded ? 'popup' : 'room',
     props.questionId ?? 'ordinary',
   ].join(':'),
 )
+const writable = computed(() => !props.readonly && props.conversation.canSend === true)
 const canMention = computed(() => !props.questionId && props.conversation.type === 'GROUP')
 const candidates = computed(() => {
   const query = mentionQuery.value.trim().toLocaleLowerCase()
@@ -92,16 +95,39 @@ function snapshot(): DraftState {
   }
 }
 
+function getDraft(scope: string): DraftState | undefined {
+  // Keep the in-memory attempt authoritative while an older editor request is
+  // still in flight. Session storage is the recovery source after a reload,
+  // but must not erase the identity used by delivery.current().
+  return drafts.get(scope) ?? readState<DraftState | null>(scope, null) ?? undefined
+}
+
+function setDraft(scope: string, value: DraftState) {
+  drafts.set(scope, value)
+  writeState(scope, value)
+}
+
+function removeDraft(scope: string) {
+  drafts.delete(scope)
+  dropState(scope)
+}
+
 function persistDraft() {
   const scope = draftKey.value
-  if (!content.value) return void drafts.delete(scope)
-  const previous = drafts.get(scope)
+  if (!content.value) return void removeDraft(scope)
+  const previous = getDraft(scope)
   const attempt = previous?.content === content.value ? previous.attempt : undefined
-  drafts.set(scope, { ...snapshot(), attempt })
+  setDraft(scope, { ...snapshot(), attempt })
 }
 
 function restoreDraft() {
-  const draft = resumeDraft(drafts, draftKey.value)
+  const scope = draftKey.value
+  const draft = getDraft(scope)
+  if (draft) {
+    const resumed = new Map([[scope, draft]])
+    resumeDraft(resumed, scope)
+    setDraft(scope, resumed.get(scope) ?? draft)
+  }
   content.value = draft?.content ?? ''
   mentionedUserIds.value = draft ? [...draft.mentionedUserIds] : []
   errorMessage.value = ''
@@ -129,6 +155,20 @@ function updateMentionMenu() {
   mentionQuery.value = match[2]
   activeMentionIndex.value = 0
   showMentionMenu.value = true
+}
+
+async function mentionMember() {
+  const field = textarea.value
+  if (!field || !canMention.value || sending.value) return
+  const start = field.selectionStart
+  const prefix = content.value.slice(0, start)
+  const marker = prefix && !/\s$/.test(prefix) ? ' @' : '@'
+  content.value = prefix + marker + content.value.slice(field.selectionEnd)
+  mentionedUserIds.value = currentMentionIds(content.value)
+  await nextTick()
+  field.focus()
+  field.setSelectionRange(start + marker.length, start + marker.length)
+  updateMentionMenu()
 }
 
 function onInput(event: Event) {
@@ -231,7 +271,7 @@ function messageFingerprint(payload: SendMessageRequest): string {
 
 async function submit() {
   validationMessage.value = ''
-  if (sending.value || props.readonly) return
+  if (sending.value || !writable.value) return
   if (props.quote && props.quote.conversationId !== props.conversation.id) {
     validationMessage.value = '引用消息不属于当前会话，请取消引用后重试。'
     return
@@ -258,6 +298,7 @@ async function submit() {
   }
   const scope = draftKey.value
   const token = auth.token
+  const conversationId = props.conversation.id
   const delivery = startDelivery(
     drafts,
     scope,
@@ -265,6 +306,9 @@ async function submit() {
     messageFingerprint(payload),
     questionId ? createReplyIdempotencyKey : createIdempotencyKey,
   )
+  // Persist the retry identity without replacing the in-memory attempt object;
+  // startDelivery.current() intentionally uses reference identity.
+  writeState(scope, { ...snapshot(), attempt: { key: delivery.key, fingerprint: messageFingerprint(payload) } })
   const active = () => !disposed && token === auth.token && scope === draftKey.value
 
   sending.value = true
@@ -286,7 +330,7 @@ async function submit() {
         )
       : await sendMessage(token, props.conversation.id, payload, delivery.key)
     if (!delivery.current()) return
-    drafts.delete(scope)
+    removeDraft(scope)
     if (!active()) return
     emit('sent', result.message)
     if (questionId) emit('answered', result.question)
@@ -294,14 +338,15 @@ async function submit() {
     mentionedUserIds.value = []
     if (props.quote?.id === payload.replyToMessageId) emit('clearQuote')
   } catch (error) {
-    if (!active() || !delivery.current()) return
+    if (auth.token !== token || !delivery.current()) return
     // Core hides a non-member's conversation behind NOT_FOUND. A workbench
     // reply may instead refer to a missing question, so it is not conclusive.
     if (!questionId && error instanceof ApiError && [403, 404].includes(error.status)) {
-      emit('forbidden')
+      if (active()) emit('forbidden')
+      else revokeChatRoom?.(conversationId)
       return
     }
-    errorMessage.value = readableFailure(error)
+    if (active()) errorMessage.value = readableFailure(error)
   } finally {
     sending.value = false
   }
@@ -311,20 +356,20 @@ defineExpose({ focus: () => textarea.value?.focus(), sending })
 
 <template>
   <section class="message-composer" :class="{ embedded }" :aria-busy="sending">
-    <div v-if="quote" class="quote-bar">
+    <div v-if="quote && writable" class="quote-bar">
       <span>回复 {{ quote.senderName }}：{{ quote.content.slice(0, 40) }}</span>
       <button type="button" aria-label="取消引用" title="取消引用" :disabled="sending" @click="removeQuote">
         ×
       </button>
     </div>
 
-    <div v-if="errorMessage" class="composer-error" role="alert">
+    <div v-if="errorMessage && writable" class="composer-error" role="alert">
       <span>{{ errorMessage }}</span>
       <button type="button" @click="submit" :disabled="sending">重试</button>
     </div>
     <p v-if="validationMessage" class="composer-validation" role="alert">{{ validationMessage }}</p>
 
-    <div v-if="readonly" class="readonly-bar" role="status">🔒 当前为只读状态，不能在该会话发送消息。</div>
+    <div v-if="!writable" class="readonly-bar" role="status">🔒 当前为只读状态，不能在该会话发送消息。</div>
     <div v-else class="composer-row">
       <div class="textarea-wrap">
         <textarea
@@ -336,7 +381,7 @@ defineExpose({ focus: () => textarea.value?.focus(), sending })
           :value="content"
           :rows="embedded ? 3 : 2"
           maxlength="2000"
-          :placeholder="embedded ? '输入回复内容，Ctrl + Enter 发送' : '输入消息，Ctrl + Enter 发送…'"
+          :placeholder="embedded ? '输入回复内容，Ctrl + Enter 发送' : '发送消息到' + (targetName || '当前会话')"
           :disabled="sending"
           @input="onInput"
           @keydown="onKeydown"
@@ -368,6 +413,8 @@ defineExpose({ focus: () => textarea.value?.focus(), sending })
           <p v-if="!candidates.length">没有匹配的成员</p>
         </div>
       </div>
+      <button v-if="canMention && !embedded" type="button" class="mention-trigger"
+        aria-label="提及会话成员" title="提及会话成员" :disabled="sending" @click="mentionMember">@</button>
       <button
         type="button"
         class="primary send-button"

@@ -13,6 +13,8 @@ import com.astra.agent.run.ToolCall;
 import com.astra.agent.run.ToolCallRepository;
 import com.astra.agent.run.ToolCallRepositoryImpl;
 import com.astra.agent.run.ToolCallStatus;
+import com.astra.agent.session.AgentContextRef;
+import com.astra.agent.session.AgentContextRefType;
 import com.astra.agent.runtime.AgentChatService;
 import com.astra.agent.runtime.AgentEventBus;
 import com.astra.agent.runtime.AgentRuntime;
@@ -136,13 +138,7 @@ class ProductionApprovalMysqlTest {
     jdbcUrl = mysql.getJdbcUrl();
     username = mysql.getUsername();
     password = mysql.getPassword();
-    Path schema = Path.of("..", "..", "database", "01_schema.sql").toAbsolutePath().normalize();
-    assertThat(schema).exists();
-    mysql.copyFileToContainer(MountableFile.forHostPath(schema), "/tmp/astra-schema.sql");
-    var applied = mysql.execInContainer("sh", "-c",
-        "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysql --default-character-set=utf8mb4 -uroot "
-            + "< /tmp/astra-schema.sql");
-    assertThat(applied.getExitCode()).as(applied.getStderr()).isZero();
+    AgentMysqlSchema.migrate(mysql);
   }
 
   @AfterAll
@@ -164,10 +160,78 @@ class ProductionApprovalMysqlTest {
             "spring.datasource.username=" + username,
             "spring.datasource.password=" + password,
             "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
+            "astra.jwt.secret=" + java.util.UUID.randomUUID(),
             "astra.llm.key-secret=test-only-llm-key-secret",
             "astra.agent.approval-ttl-minutes=10",
             "astra.agent.run-timeout-seconds=120")
         .withUserConfiguration(ProductionBeans.class);
+  }
+
+  @Test
+  void twoWindowsAndCompetingEditsCommitOnlyTheWinningVersion() {
+    runner().run(context -> {
+      Fixture f = new Fixture(context);
+      var actor = f.actor(USER_MAIN);
+      var a = f.chatService.createSession(actor, "a", List.of(), "a");
+      var b = f.chatService.createSession(actor, "b", List.of(), "b");
+      var barrier = new java.util.concurrent.CyclicBarrier(2);
+      var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+      try {
+        f.llm.enqueueToolCall("proposal", "create_task", "{\"text\":\"原稿\"}");
+        f.llm.enqueueText("另一个用户的回答");
+        f.llm.enqueueText("已创建");
+        var starts = List.of(a, b).stream().map(s -> pool.submit(() -> {
+          barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+          try {
+            f.chatService.createRun(actor, s.id(), "任务", List.of(), null, "run");
+            return "created";
+          } catch (BusinessException ex) {
+            return ex.code().name();
+          }
+        })).toList();
+        assertThat(List.of(starts.get(0).get(), starts.get(1).get()))
+            .containsExactlyInAnyOrder("created", "AGENT_RUN_ACTIVE");
+        long run = f.chatService.active(actor).id();
+        long approval = f.approvalId(run);
+        assertThat(f.jdbc.queryForObject("SELECT COUNT(*) FROM agent_message", Integer.class)).isOne();
+        var other = f.actor(USER_OTHER);
+        assertThat(f.chatService.active(other)).isNull();
+        var otherSession = f.chatService.createSession(other, "other", List.of(), "other");
+        long otherRun = f.chatService.createRun(other, otherSession.id(), "问候", null, null, "other").runId();
+        assertThat(f.runStatus(otherRun)).isEqualTo("SUCCEEDED");
+        assertThat(f.chatService.active(actor).id()).isEqualTo(run);
+        var service = context.getBean(com.astra.agent.approval.AgentApprovalService.class);
+        var confirmations = List.of("编辑甲", "编辑乙").stream().map(text -> pool.submit(() -> {
+          barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+          try {
+            return service.confirm(actor, approval, Map.of("eventId", 2, "text", text,
+                "ownerId", 11, "sourceMessageIds", List.of(803)), "edit").toolStatus().name();
+          } catch (BusinessException ex) {
+            return ex.code().name();
+          }
+        })).toList();
+        assertThat(List.of(confirmations.get(0).get(), confirmations.get(1).get()))
+            .containsExactlyInAnyOrder("SUCCEEDED", "CONFLICT");
+        assertThat(f.jdbc.queryForObject("SELECT JSON_UNQUOTE(JSON_EXTRACT(`arguments`, '$.text')) "
+            + "FROM agent_tool_call", String.class)).isEqualTo("原稿");
+        String winner = f.jdbc.queryForObject("SELECT JSON_UNQUOTE(JSON_EXTRACT(approved_arguments, '$.text')) "
+            + "FROM agent_tool_approval", String.class);
+        assertThat(winner).isIn("编辑甲", "编辑乙");
+        assertThat(f.jdbc.queryForObject("SELECT task_text FROM wb_task", String.class)).isEqualTo(winner);
+        assertThat(f.auditCount(AuditAction.TASK_CREATED, "SUCCESS")).isOne();
+        assertThat(f.auditCount(AuditAction.AGENT_TOOL_APPROVED, "SUCCESS")).isOne();
+        assertThat(f.auditCount(AuditAction.AGENT_TOOL_EXECUTED, "SUCCESS")).isOne();
+        assertThat(f.jdbc.queryForList("SELECT summary FROM audit_log", String.class).toString())
+            .contains("sourceMessageIds", "ownerId").doesNotContain("原稿", "编辑甲", "编辑乙");
+        assertThat(f.chatService.getRunDetail(actor, run).traceEvents().toString())
+            .doesNotContain("原稿", "编辑甲", "编辑乙");
+        assertThat(f.traceCount(run, "approval_decided")).isOne();
+        assertThat(f.traceCount(run, "tool_result")).isOne();
+        assertThat(f.chatService.active(actor)).isNull();
+      } finally {
+        pool.shutdownNow();
+      }
+    });
   }
 
   @Test
@@ -195,21 +259,256 @@ class ProductionApprovalMysqlTest {
   }
 
   @Test
+  void realWorkbenchFiltersPagesClipsParentsAndRevokesHistory() {
+    runner().run(context -> {
+      Fixture f = new Fixture(context);
+      var actor = f.actor(USER_MAIN);
+      assertThat(context.getBean(WorkbenchQueryService.class)).isInstanceOf(WorkbenchQueryServiceImpl.class);
+      f.jdbc.update("INSERT INTO wb_event(id,code,title,state) VALUES(3,'HIDDEN-3','隐藏父事件','')");
+      f.jdbc.update("""
+          INSERT INTO wb_question_thread(id,code,event_id,title,question_text,asked_by,asked_at,assignee_id,status)
+          VALUES (31,'Q31',3,'本人可见问题','进展待确认',11,NOW(),8,'OPEN'),
+                 (32,'Q32',2,'已回复问题','进展已确认',11,NOW(),8,'REPLIED')
+          """);
+      f.jdbc.update("""
+          INSERT INTO wb_task(id,code,event_id,task_text,owner_id,status) VALUES
+          (41,'T41',2,'复测甲',8,'ASSIGNED'),(42,'T42',2,'复测乙',8,'ASSIGNED'),
+          (43,'T43',2,'复测丙',8,'COMPLETED'),(44,'T44',2,'复测丁',11,'ASSIGNED'),
+          (45,'T45',3,'复测隐藏任务',8,'ASSIGNED'),(46,'T46',2,'其他事项',8,'ASSIGNED')
+          """);
+      var session = f.chatService.createSession(actor, "查询", List.of(), "session");
+      f.llm.enqueueToolCall("tasks", "query_workbench", """
+          {"type":"TASK","filter":"mine","quickFilter":"myTasks","q":"复测","page":2,"pageSize":1}
+          """);
+      f.llm.enqueueToolCall("questions", "query_workbench", """
+          {"type":"QUESTION","filter":"all","quickFilter":"awaitingReply","q":"进展"}
+          """);
+      f.llm.enqueueToolCall("events", "query_workbench", """
+          {"type":"EVENT","filter":"all","q":"YS-1102"}
+          """);
+      f.llm.enqueueText("旧卡片的结论");
+      long run = f.chatService.createRun(actor, session.id(), "查询工作台", null, null, "query").runId();
+      var calls = f.toolCalls.findByRunId(run);
+      assertThat(calls).hasSize(3).allMatch(c -> c.status() == ToolCallStatus.SUCCEEDED);
+      var mapper = context.getBean(ObjectMapper.class);
+      var task = mapper.valueToTree(calls.get(0).resultData());
+      assertThat(task.at("/data/page").asInt()).isEqualTo(2);
+      assertThat(task.at("/data/total").asInt()).isEqualTo(2);
+      assertThat(task.at("/data/counts/mine").asInt()).isEqualTo(2);
+      assertThat(task.at("/data/items").size()).isOne();
+      assertThat(task.at("/refs/0/code").asText()).isEqualTo("T42");
+      assertThat(task.at("/refs/0/eventId").asLong()).isEqualTo(2);
+      var question = mapper.valueToTree(calls.get(1).resultData());
+      assertThat(question.at("/data/total").asInt()).isOne();
+      assertThat(question.at("/refs/0/code").asText()).isEqualTo("Q31");
+      assertThat(question.at("/refs/0").has("eventId")).isFalse();
+      assertThat(mapper.valueToTree(calls.get(2).resultData()).at("/refs/0/code").asText())
+          .isEqualTo("YS-1102");
+      var detail = f.chatService.getRunDetail(actor, run);
+      assertThat(detail.traceEvents().toString()).contains("T42", "Q31", "YS-1102")
+          .doesNotContain("复测乙", "本人可见问题", "HIDDEN-3");
+      assertThat(f.llm.requests.get(3).messages().toString()).contains("复测乙", "本人可见问题")
+          .doesNotContain("复测甲", "复测丙", "复测丁", "复测隐藏任务", "HIDDEN-3", "隐藏父事件");
+      f.jdbc.update("DELETE FROM chat_conversation_member WHERE user_id=8 AND conversation_id=4");
+      assertThatThrownBy(() -> f.chatService.getRunDetail(actor, run)).isInstanceOf(BusinessException.class);
+      assertThat(f.chatService.getSessionDetail(actor, session.id(), null).messages().toString())
+          .doesNotContain("旧卡片的结论");
+    });
+  }
+
+  @Test
+  void fourKindsOfContextArePersistedReplacedClearedAndRechecked() {
+    runner().run(context -> {
+      Fixture f = new Fixture(context);
+      var actor = f.actor(USER_MAIN);
+      f.jdbc.update("""
+          INSERT INTO wb_question_thread(id,code,event_id,title,question_text,asked_by,asked_at,assignee_id,status)
+          VALUES (2,'Q2',2,'事件内问题','处理进展',11,NOW(),8,'OPEN')
+          """);
+      var event = new AgentContextRef(AgentContextRefType.EVENT, 2);
+      var refs = List.of(event, new AgentContextRef(AgentContextRefType.QUESTION, 2),
+          new AgentContextRef(AgentContextRefType.CONVERSATION, 4), new AgentContextRef(AgentContextRefType.MESSAGE, 803));
+      var duplicated = new ArrayList<>(refs);
+      duplicated.add(event);
+      var session = f.chatService.createSession(actor, "混合", duplicated, "session");
+      assertThat(session.contextRefs()).containsExactlyElementsOf(refs);
+      f.llm.enqueueText("可见时的回答");
+      long run = f.chatService.createRun(actor, session.id(), "继承", null, null, "inherit").runId();
+      assertThat(f.llm.requests.get(0).messages().get(0).content())
+          .contains("eventId=2", "questionId=2", "conversationId=4", "messageId=803");
+      assertThat(f.chatService.getSessionDetail(actor, session.id(), null).messages().get(0).contextRefs())
+          .containsExactlyElementsOf(refs);
+      for (var replacement : List.of(List.of(event), List.<AgentContextRef>of())) {
+        f.llm.enqueueText("已更新");
+        f.chatService.createRun(actor, session.id(), "替换", replacement, null, "replace");
+        assertThat(f.chatService.getSessionDetail(actor, session.id(), null).session().contextRefs())
+            .isEqualTo(replacement);
+      }
+      f.jdbc.update("DELETE FROM chat_conversation_member WHERE conversation_id=4 AND user_id=8");
+      assertThatThrownBy(() -> f.chatService.getRunDetail(actor, run)).isInstanceOf(BusinessException.class);
+      assertThatThrownBy(() -> f.chatService.createRun(actor, session.id(), "失权", refs, null, "revoked"))
+          .isInstanceOf(BusinessException.class);
+      assertThat(f.chatService.active(actor)).isNull();
+    });
+  }
+
+  @Test
+  void stableCoreSummarizesEveryC005Message() {
+    runner().run(context -> {
+      Fixture f = new Fixture(context);
+      assertThat(context.getBean(MessageQuery.class)).isInstanceOf(MessageQueryImpl.class);
+      f.clearAll();
+      var seed = Path.of("../../database/02_seed_sample.sql").toAbsolutePath().normalize();
+      mysql.copyFileToContainer(MountableFile.forHostPath(seed), "/tmp/astra-c005.sql");
+      var loaded = mysql.execInContainer("sh", "-c",
+          "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysql --default-character-set=utf8mb4 -uroot astra "
+              + "< /tmp/astra-c005.sql");
+      assertThat(loaded.getExitCode()).as(loaded.getStderr()).isZero();
+      f.configureModel();
+      var actor = f.actor(2);
+      var session = f.chatService.createSession(actor, "C005", List.of(), "c005");
+      var expected = new LinkedHashMap<Long, String>();
+      f.jdbc.query("SELECT id, content FROM chat_message WHERE conversation_id=5 "
+          + "AND sent_at >= '2026-11-01' AND sent_at < '2026-12-01' ORDER BY sent_at,id",
+          (org.springframework.jdbc.core.RowCallbackHandler) row -> {
+            expected.put(row.getLong("id"), row.getString("content"));
+          });
+      assertThat(expected).hasSize(1500);
+      var actual = new LinkedHashMap<Long, String>();
+      var batches = new LinkedHashMap<String, List<String>>();
+      var attempts = new ArrayList<String>();
+      var parts = new LinkedHashMap<Long, Integer>();
+      var mapper = context.getBean(ObjectMapper.class);
+      f.llm.enqueueToolCall("range", "summarize_conversation", """
+          {"conversationId":5,"range":"DATE_RANGE","fromDate":"2026-11-01","toDate":"2026-11-30"}
+          """);
+      f.llm.onRequest = req -> {
+        if (!req.tools().isEmpty()) {
+          if (!batches.isEmpty()) f.llm.enqueueText("已汇总");
+          return;
+        }
+        var data = AgentJson.read(mapper, req.messages().get(1).content(),
+            com.fasterxml.jackson.databind.JsonNode.class);
+        String key = data.path("batch").asText();
+        attempts.add(key);
+        if (attempts.size() == 1) {
+          f.llm.steps.add(new StubLlm.Step(List.of(
+              new LlmStreamEvent.Failed("LLM_UPSTREAM_ERROR", "短暂失败", true))));
+          return;
+        }
+        List<String> children = new ArrayList<>();
+        long source = 0;
+        for (var item : data.path("items")) {
+          if (item.has("id")) {
+            source = item.path("id").asLong();
+            assertThat(item.path("part").asInt()).isEqualTo(parts.merge(source, 1, Integer::sum));
+            actual.merge(source, item.path("content").asText(), String::concat);
+          } else {
+            children.add(item.path("batch").asText());
+            assertThat(batches).containsKey(item.path("batch").asText());
+            assertThat(item.path("summary").asText()).isEqualTo(item.path("batch").asText());
+            source = item.path("sourceIds").path(0).asLong();
+          }
+        }
+        assertThat(batches.put(key, children)).isNull();
+        f.llm.enqueueText(AgentJson.write(mapper, Map.of("summary", key, "sourceIds", List.of(source))));
+      };
+      var created = f.chatService.createRun(actor, session.id(), "总结十一月",
+          List.of(new com.astra.agent.session.AgentContextRef(
+              com.astra.agent.session.AgentContextRefType.CONVERSATION, 5)), null, "c005");
+      long id = created.runId();
+      assertThat(f.runStatus(id)).isEqualTo("SUCCEEDED");
+      assertThat(attempts.get(1)).isEqualTo(attempts.get(0));
+      assertThat(f.llm.requests.get(2)).isEqualTo(f.llm.requests.get(1));
+      assertThat(attempts).hasSize(batches.size() + 1);
+      assertThat(actual).containsExactlyEntriesOf(expected);
+      assertThat(actual.keySet()).startsWith(161L).endsWith(9945L);
+      var children = batches.values().stream().flatMap(List::stream).toList();
+      assertThat(children).doesNotHaveDuplicates().containsExactlyInAnyOrderElementsOf(
+          batches.keySet().stream().limit(batches.size() - 1L).toList());
+      var coverage = mapper.readTree(f.tracePayload(id, "tool_result", "coverage"));
+      assertThat(coverage.path("state").asText()).isEqualTo("COMPLETE");
+      for (String field : List.of("readCount", "processedCount", "totalCount")) {
+        assertThat(coverage.path(field).asInt()).isEqualTo(1500);
+      }
+      var replay = context.getBean(AgentTraceService.class).replay(id, 2);
+      replay.forEach(e -> TraceSchemaAssert.assertValid(e, mapper));
+      var pages = replay.stream().map(e -> mapper.valueToTree(e.payload()).path("progress"))
+          .filter(p -> "READ".equals(p.path("phase").asText()) && p.path("readCount").asInt() > 0)
+          .map(p -> p.path("readCount").asInt()).toList();
+      assertThat(pages).containsExactlyElementsOf(java.util.stream.IntStream.rangeClosed(1, 15)
+          .map(i -> i * 100).boxed().toList());
+      long maps = batches.values().stream().filter(List::isEmpty).count();
+      assertThat(batches.size() - maps).isGreaterThan(1);
+      System.out.printf("Core C005: %d unique 161..9945; pages=15 MAP=%d REDUCE=%d edges=%d retries=1 COMPLETE%n",
+          actual.size(), maps, batches.size() - maps, children.size());
+    });
+  }
+
+  @Test
+  void selectedMessageToEditedQuestionPersistsOnlyApprovedTextAndReplays() {
+    runner().run(context -> {
+      Fixture f = new Fixture(context);
+      var actor = f.actor(USER_MAIN);
+      f.llm.enqueueToolCall("read", "summarize_conversation", "{\"conversationId\":4,\"messageIds\":[803]}");
+      f.llm.enqueueText("{\"summary\":\"已汇总\",\"sourceIds\":[803]}");
+      long run = f.startRun("create_question", "{\"eventId\":2,\"title\":\"待补充\"}", "已创建");
+      assertThat(f.runStatus(run)).isEqualTo("WAITING_APPROVAL");
+      long id = f.approvalId(run);
+      assertThat(f.approvals.pending(actor, id).missingFields()).contains("questionText", "sourceMessageIds");
+      String text = "请核实压缩机更换安排";
+      var edited = Map.<String, Object>of("eventId", 2, "title", "更换安排",
+          "questionText", text, "sourceMessageIds", List.of(803), "assigneeId", 8);
+      var invalid = new LinkedHashMap<>(edited);
+      invalid.put("sourceMessageIds", List.of(900));
+      assertThatThrownBy(() -> f.approvals.confirm(actor, id, invalid, "hidden"))
+          .isInstanceOf(BusinessException.class);
+      assertThat(f.runStatus(run)).isEqualTo("WAITING_APPROVAL");
+      assertThat(f.approvalDecision(id)).isNull();
+      assertThat(f.auditCount(AuditAction.AGENT_TOOL_APPROVED, "SUCCESS")).isZero();
+      var simultaneous = runTogether(() -> f.approvals.confirm(actor, id, edited, "confirm"),
+          () -> f.approvals.confirm(actor, id, edited, "same"));
+      for (var outcome : simultaneous) {
+        assertThat(outcome.error()).isNull();
+        assertThat(((AgentViews.ApprovalResult) outcome.value()).toolStatus()).isEqualTo(ToolCallStatus.SUCCEEDED);
+      }
+      f.approvals.confirm(actor, id, edited, "repeat");
+      assertThat(f.runStatus(run)).isEqualTo("SUCCEEDED");
+      assertThat(f.jdbc.queryForObject("SELECT question_text FROM wb_question_thread WHERE event_id=2",
+          String.class)).isEqualTo(text);
+      assertThat(f.count("wb_question_source_message")).isOne();
+      assertThat(f.auditCount(AuditAction.QUESTION_CREATED, "SUCCESS")).isOne();
+      assertThat(f.auditCount(AuditAction.AGENT_TOOL_APPROVED, "SUCCESS")).isOne();
+      assertThat(f.auditCount(AuditAction.AGENT_TOOL_EXECUTED, "SUCCESS")).isOne();
+      assertThat(f.jdbc.queryForList("SELECT summary FROM audit_log", String.class).toString())
+          .contains("questionText", "sourceMessageIds").doesNotContain(text, "待补充", "更换安排", "已汇总");
+      assertThat(f.chatService.getRunDetail(actor, run).traceEvents().toString())
+          .doesNotContain(text, "待补充", "更换安排", "已汇总");
+      assertThat(f.traceCount(run, "approval_decided")).isOne();
+      assertThat(f.traceCount(run, "tool_result")).isEqualTo(2);
+      assertThat(f.traceCount(run, "run_finished")).isOne();
+      assertThat(f.chatService.getRunDetail(actor, run).toString()).contains("COMPLETE", "changedFields")
+          .doesNotContain(text);
+      assertThat(f.llm.requests.get(3).messages().toString()).contains(text).doesNotContain("待补充");
+    });
+  }
+
+  @Test
   void summaryRoundTripsThroughMysqlAndCoreChecksVisibility() {
     runner().run(context -> {
       Fixture f = new Fixture(context);
-      long id = f.startRun("summarize_conversation", "{\"conversationId\":4,\"limit\":1}",
-          "仅覆盖部分消息。");
+      long id = f.startRun("summarize_conversation", "{\"conversationId\":4,\"messageIds\":[803]}",
+          "{\"summary\":\"已完成\",\"sourceIds\":[803]}");
       assertThat(f.runStatus(id)).isEqualTo("SUCCEEDED");
       assertThat(f.toolStatus(id)).isEqualTo("SUCCEEDED");
-      var messages = f.llm.requests.get(1).messages();
+      var messages = f.llm.requests.get(2).messages();
       String content = messages.get(messages.size() - 1).content();
       assertThat(content.length()).isLessThanOrEqualTo(4000);
       var root = AgentJson.read(context.getBean(ObjectMapper.class), content,
           com.fasterxml.jackson.databind.JsonNode.class);
-      assertThat(root.at("/data/coverage").asText()).isEqualTo("PARTIAL");
-      assertThat(root.at("/data/readMessageIds/0").asLong()).isEqualTo(804L);
-      assertThat(root.at("/refs/1/id").asLong()).isEqualTo(804L);
+      assertThat(root.at("/data/coverage/state").asText()).isEqualTo("COMPLETE");
+      assertThat(root.at("/data/coverage/processedCount").asInt()).isOne();
+      assertThat(root.at("/refs/1/id").asLong()).isEqualTo(803L);
       long denied = f.startRun("summarize_conversation",
           "{\"conversationId\":4,\"messageIds\":[803,900]}", "无法读取。");
       assertThat(f.toolStatus(denied)).isEqualTo("FAILED");
@@ -419,6 +718,13 @@ class ProductionApprovalMysqlTest {
       assertThat(f.count("wb_question_thread")).isZero();
       f.setUserRole(USER_MAIN, "OPS");
 
+      AgentViews.ApprovalResult confirmed = f.approvals.confirm(
+          staleOwner, approvalId, "req_restored_owner");
+      assertThat(confirmed.toolStatus()).isEqualTo(ToolCallStatus.SUCCEEDED);
+      assertThat(f.runStatus(runId)).isEqualTo("SUCCEEDED");
+      assertThat(f.count("wb_question_thread")).isEqualTo(1);
+      assertThat(f.auditCount(AuditAction.QUESTION_CREATED, "SUCCESS")).isEqualTo(1);
+
       // The async runtime reloads the run owner from the database before calling the model.
       long llmCallsBefore = f.llm.requestCount();
       f.setUserStatus(USER_MAIN, "DISABLED");
@@ -432,12 +738,42 @@ class ProductionApprovalMysqlTest {
       assertThat(f.llm.requestCount()).isEqualTo(llmCallsBefore);
       f.setUserStatus(USER_MAIN, "ACTIVE");
 
-      AgentViews.ApprovalResult confirmed = f.approvals.confirm(
-          staleOwner, approvalId, "req_restored_owner");
-      assertThat(confirmed.toolStatus()).isEqualTo(ToolCallStatus.SUCCEEDED);
-      assertThat(f.runStatus(runId)).isEqualTo("SUCCEEDED");
-      assertThat(f.count("wb_question_thread")).isEqualTo(1);
-      assertThat(f.auditCount(AuditAction.QUESTION_CREATED, "SUCCESS")).isEqualTo(1);
+    });
+  }
+
+  @Test
+  void editedSourceRevokedAfterApprovalCommitStopsExecutionWithoutRetry() {
+    runner().run(context -> {
+      Fixture f = new Fixture(context);
+      var owner = f.actor(USER_MAIN);
+      f.jdbc.update("INSERT INTO chat_conversation_member(conversation_id,user_id) VALUES(6,8)");
+      long run = f.startRun("create_question", f.questionArguments(), "写入失败");
+      long id = f.approvalId(run);
+      var edited = Map.<String, Object>of("title", "编辑提案", "questionText", "批准后撤权测试",
+          "sourceMessageIds", List.of(900));
+      // Observe the committed version from another connection, then revoke just its new source.
+      f.audit.afterApproval = () -> {
+        var independent = new JdbcTemplate(
+            new org.springframework.jdbc.datasource.DriverManagerDataSource(jdbcUrl, username, password));
+        assertThat(independent.queryForObject("""
+            SELECT approved_arguments->>'$.sourceMessageIds[0]' FROM agent_tool_approval
+             WHERE decision='APPROVED' AND id=?
+            """, String.class, id)).isEqualTo("900");
+        assertThat(independent.update(
+            "DELETE FROM chat_conversation_member WHERE conversation_id=6 AND user_id=8")).isOne();
+      };
+      var result = f.approvals.confirm(owner, id, edited, "revoked");
+      assertThat(result.decision()).isEqualTo(ApprovalDecision.APPROVED);
+      assertThat(result.toolStatus()).isEqualTo(ToolCallStatus.FAILED);
+      f.jdbc.update("INSERT INTO chat_conversation_member(conversation_id,user_id) VALUES(6,8)");
+      assertThat(f.approvals.confirm(owner, id, edited, "repeat").toolStatus()).isEqualTo(ToolCallStatus.FAILED);
+      assertThat(f.count("wb_question_thread")).isZero();
+      assertThat(f.count("wb_question_source_message")).isZero();
+      assertThat(f.auditCount(AuditAction.QUESTION_CREATED, "SUCCESS")).isZero();
+      assertThat(f.auditCount(AuditAction.AGENT_TOOL_APPROVED, "SUCCESS")).isOne();
+      assertThat(f.auditCount(AuditAction.AGENT_TOOL_EXECUTED, "FAILED")).isOne();
+      assertThat(f.traceCount(run, "approval_decided")).isOne();
+      assertThat(f.traceCount(run, "tool_result")).isOne();
     });
   }
 
@@ -449,8 +785,8 @@ class ProductionApprovalMysqlTest {
       long toolCallId = f.toolCallId(runId);
       long approvalId = f.approvalId(runId);
       // Simulate a decision persisted before execution, then revoke the owner's permission.
-      f.jdbc.update("UPDATE agent_tool_approval SET decision = 'APPROVED', decided_at = NOW(3) "
-          + "WHERE id = ?", approvalId);
+      f.jdbc.update("UPDATE agent_tool_approval SET decision = 'APPROVED', decided_at = NOW(3), "
+          + "approved_arguments = ? WHERE id = ?", f.questionArguments(), approvalId);
       f.jdbc.update("UPDATE agent_tool_call SET call_status = 'APPROVED' WHERE id = ?", toolCallId);
       f.setUserRole(USER_MAIN, "ADMIN");
 
@@ -856,7 +1192,10 @@ class ProductionApprovalMysqlTest {
         llm.enqueueText(finalText);
       }
       AgentViews.RunCreated created = chatService.createRun(owner, session.id(), "执行工具",
-          List.of(), null, "req_test_run");
+          List.of(new com.astra.agent.session.AgentContextRef(
+              com.astra.agent.session.AgentContextRefType.EVENT, 2),
+              new com.astra.agent.session.AgentContextRef(
+                  com.astra.agent.session.AgentContextRefType.MESSAGE, 803)), null, "req_test_run");
       return created.runId();
     }
 
@@ -995,6 +1334,7 @@ class ProductionApprovalMysqlTest {
 
   /** Stub LLM used only in the test context; production business beans are real. */
   static final class StubLlm implements LlmClient {
+    private java.util.function.Consumer<LlmRequest> onRequest = request -> {};
     private final Deque<Step> steps = new ArrayDeque<>();
     private final List<LlmRequest> requests = new ArrayList<>();
 
@@ -1028,6 +1368,7 @@ class ProductionApprovalMysqlTest {
     @Override
     public synchronized LlmStream stream(LlmConnection connection, LlmRequest request) {
       requests.add(request);
+      onRequest.accept(request);
       Step selected = steps.isEmpty()
           ? new Step(List.of(new LlmStreamEvent.Completed("stop"))) : steps.poll();
       Iterator<LlmStreamEvent> iterator = selected.events().iterator();
@@ -1050,6 +1391,7 @@ class ProductionApprovalMysqlTest {
   /** Delegates to the real production AuditServiceImpl, then optionally fails once per flag. */
   static final class SwitchableAuditService implements AuditService {
     private final AuditServiceImpl delegate;
+    Runnable afterApproval;
     final AtomicInteger failToolExecutedRemaining = new AtomicInteger();
     final AtomicInteger failToolRejectedRemaining = new AtomicInteger();
 
@@ -1069,6 +1411,12 @@ class ProductionApprovalMysqlTest {
     @Override
     public void append(CurrentUser actor, Entry entry) {
       delegate.append(actor, entry);
+      if (entry.actionType() == AuditAction.AGENT_TOOL_APPROVED && afterApproval != null) {
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+            new org.springframework.transaction.support.TransactionSynchronization() {
+              @Override public void afterCommit() { afterApproval.run(); }
+            });
+      }
       if (entry.actionType() == AuditAction.AGENT_TOOL_EXECUTED
           && failToolExecutedRemaining.get() > 0
           && failToolExecutedRemaining.getAndDecrement() > 0) {

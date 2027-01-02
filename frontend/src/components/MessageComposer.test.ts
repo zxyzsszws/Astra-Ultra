@@ -49,6 +49,7 @@ const alice = {
 const disabled = { ...alice, id: 10, name: '停用用户', status: 'DISABLED' } satisfies Schemas['UserSummary']
 const conversation = {
   id: 4,
+  canSend: true,
   code: 'C004',
   type: 'GROUP',
   name: '高校保障群',
@@ -107,11 +108,17 @@ afterEach(() => {
 })
 
 describe('MessageComposer', () => {
-  it('opens aligned member columns only by typing and supports keyboard filtering', async () => {
+  it('opens aligned member columns from the button or by typing and supports keyboard filtering', async () => {
     const bob = { ...alice, id: 11, name: '张伟平', position: '运营分析师' }
     const wrapper = mountComposer({ conversation: { ...conversation, members: [...conversation.members, bob] } })
     const textarea = wrapper.get('textarea')
-    expect(wrapper.findAll('.composer-row button').map(button => button.text())).toEqual(['发送'])
+    expect(wrapper.findAll('.composer-row button').map(button => button.text())).toEqual(['@', '发送'])
+    await wrapper.get('[aria-label="提及会话成员"]').trigger('click')
+    await flushPromises()
+    expect(textarea.element.value).toBe('@')
+    expect(wrapper.find('[role=listbox]').exists()).toBe(true)
+    await textarea.trigger('keydown', { key: 'Escape' })
+    await textarea.setValue('')
     await textarea.setValue('@')
     const menu = wrapper.get('.textarea-wrap > .mention-menu')
     expect(menu.findAll('.member-name').map(node => node.text())).toEqual(['李敏', '张伟平'])
@@ -139,6 +146,14 @@ describe('MessageComposer', () => {
     await wrapper.setProps({ readonly: true })
     expect(wrapper.get('.readonly-bar').text()).toContain('当前为只读状态')
     expect(wrapper.find('textarea, .send-button, .mention-menu').exists()).toBe(false)
+  })
+
+  it.each([undefined, false])('requires explicit send permission before exposing the editor (%s)', (canSend) => {
+    const wrapper = mountComposer({ conversation: { ...conversation, canSend }, quote })
+    expect(wrapper.find('textarea, .send-button, .quote-bar').exists()).toBe(false)
+    expect(wrapper.find('.readonly-bar').exists()).toBe(true)
+    expect(sendMessage).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('isolates question replies from regular chats and restores failed replies across mode changes', async () => {

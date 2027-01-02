@@ -1,5 +1,11 @@
 <script setup lang="ts">
 const icons = {
+  plus: 'M5 12h14M12 5v14',
+  close: 'M6 6l12 12M6 18 18 6',
+  pin: 'M8 3h8l-1 7 3 4H6l3-4zM12 14v7',
+  split: 'M3 4h18v16H3zM13 4v16',
+  collapse: 'M3 4h18v16H3zM15 4v16M8 9l3 3-3 3',
+  expand: 'M3 4h18v16H3zM15 4v16M10 9l-3 3 3 3',
   puzzle: 'M3 4h6a3 3 0 1 1 6 0h5v6a3 3 0 1 0 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6Z',
   cpu: 'M5 5h14v14H5ZM9 9h6v6H9ZM9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',
   document: 'M5 3h10l4 4v14H5ZM14 3v5h5M9 12h6m-6 4h6',

@@ -1,6 +1,8 @@
 package com.astra.agent.web;
 
 import com.astra.agent.session.AgentContextRef;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
@@ -16,12 +18,27 @@ public final class AgentRequests {
 
   public record CreateAgentSessionRequest(
       @Size(max = 200) String title,
-      List<AgentContextRef> contextRefs) {}
+      @Size(max = 20) List<@NotNull AgentContextRef> contextRefs) {}
 
-  public record CreateAgentRunRequest(
-      @NotBlank @Size(max = 500) String content,
-      List<AgentContextRef> contextRefs,
-      Long skillId) {}
+  // A setter runs only for a present property. A record creator treats absence as null.
+  public static final class CreateAgentRunRequest {
+    @NotBlank @Size(max = 500) @JsonSetter private String content;
+    @Size(max = 20) @JsonSetter(nulls = Nulls.FAIL)
+    private List<@NotNull AgentContextRef> contextRefs;
+    @JsonSetter private Long skillId;
+
+    public CreateAgentRunRequest() {}
+
+    public CreateAgentRunRequest(String content, List<AgentContextRef> contextRefs, Long skillId) {
+      this.content = content;
+      this.contextRefs = contextRefs;
+      this.skillId = skillId;
+    }
+
+    public String content() { return content; }
+    public List<AgentContextRef> contextRefs() { return contextRefs; }
+    public Long skillId() { return skillId; }
+  }
 
   public record RejectApprovalRequest(@Size(max = 500) String note) {}
 

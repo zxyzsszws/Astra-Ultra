@@ -53,7 +53,6 @@ import com.astra.workbench.api.QuestionCommandService;
 import com.astra.workbench.api.WorkbenchQueryService;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.file.Path;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.Clock;
@@ -82,7 +81,6 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.utility.MountableFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -112,13 +110,7 @@ class ApprovalTransactionMysqlTest {
     jdbcUrl = mysql.getJdbcUrl();
     username = mysql.getUsername();
     password = mysql.getPassword();
-    Path schema = Path.of("..", "..", "database", "01_schema.sql").toAbsolutePath().normalize();
-    assertThat(schema).exists();
-    mysql.copyFileToContainer(MountableFile.forHostPath(schema), "/tmp/astra-schema.sql");
-    var applied = mysql.execInContainer("sh", "-c",
-        "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysql --default-character-set=utf8mb4 -uroot "
-            + "< /tmp/astra-schema.sql");
-    assertThat(applied.getExitCode()).as(applied.getStderr()).isZero();
+    AgentMysqlSchema.migrate(mysql);
   }
 
   @AfterAll
@@ -254,7 +246,8 @@ class ApprovalTransactionMysqlTest {
       assertThatThrownBy(() ->
           f.approvals.confirm(f.actor, f.approval.id(), "req_mysql_decision_fail"))
           .isInstanceOf(IllegalStateException.class);
-      assertThat(f.count("SELECT COUNT(*) FROM agent_tool_approval WHERE decision IS NOT NULL"))
+      assertThat(f.count("SELECT COUNT(*) FROM agent_tool_approval WHERE decision IS NOT NULL "
+          + "OR approved_arguments IS NOT NULL"))
           .isZero();
       assertThat(f.toolStatus()).isEqualTo("PENDING_APPROVAL");
       assertThat(f.count("SELECT COUNT(*) FROM wb_question_thread")).isZero();
@@ -279,7 +272,8 @@ class ApprovalTransactionMysqlTest {
       assertThatThrownBy(() ->
           f.approvals.confirm(f.actor, f.approval.id(), "req_mysql_tool_race"))
           .isInstanceOf(com.astra.common.error.BusinessException.class);
-      assertThat(f.count("SELECT COUNT(*) FROM agent_tool_approval WHERE decision IS NOT NULL"))
+      assertThat(f.count("SELECT COUNT(*) FROM agent_tool_approval WHERE decision IS NOT NULL "
+          + "OR approved_arguments IS NOT NULL"))
           .isZero();
       assertThat(f.toolStatus()).isEqualTo("PENDING_APPROVAL");
       assertThat(f.count("SELECT COUNT(*) FROM wb_question_thread")).isZero();
@@ -418,7 +412,7 @@ class ApprovalTransactionMysqlTest {
 
     @Bean
     ToolApprovalRepository approvalRepository(ToolApprovalMapper mapper) {
-      return new ToolApprovalRepositoryImpl(mapper);
+      return new ToolApprovalRepositoryImpl(mapper, AgentJson.defaultMapper());
     }
 
     @Bean
@@ -527,6 +521,7 @@ class ApprovalTransactionMysqlTest {
       handlers.add(new StubHandler(ToolName.SUMMARIZE_CONVERSATION));
       handlers.add(new StubHandler(ToolName.DRAFT_REPLY));
       handlers.add(new StubHandler(ToolName.CREATE_TASK));
+      handlers.add(new StubHandler(ToolName.QUERY_WORKBENCH));
       return new ToolRegistry(handlers);
     }
 
@@ -541,9 +536,9 @@ class ApprovalTransactionMysqlTest {
                                               ToolRegistry registry, AgentTraceService traces,
                                               AuditService audit, CurrentUserProvider users,
                                               AgentLocks locks, SpringAgentTransactions
-                                                  transactions, Clock clock) {
+                                                  transactions, Clock clock, ToolApprovalRepository approvals) {
       return new ApprovedToolExecutor(calls, runs, registry, traces, audit, users, locks,
-          transactions, clock);
+          transactions, clock, approvals, org.mockito.Mockito.mock(com.astra.agent.skill.SkillRepository.class));
     }
 
     @Bean

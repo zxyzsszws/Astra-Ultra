@@ -46,6 +46,31 @@ describe('chat SSE client', () => {
     stream.close()
   })
 
+  it('shares one authenticated socket across cached message consumers', async () => {
+    let eventOptions: Parameters<typeof fetchEventSource>[1] | undefined
+    source.mockImplementation(async (_input, options) => {
+      eventOptions = options
+      await options.onopen?.(response())
+    })
+    const firstEvent = vi.fn()
+    const secondEvent = vi.fn()
+    const first = startChatStream('jwt-token', { onEvent: firstEvent }, { sharedKey: 'chat' })
+    const second = startChatStream('jwt-token', { onEvent: secondEvent }, { sharedKey: 'chat' })
+
+    await Promise.resolve()
+    expect(source).toHaveBeenCalledOnce()
+    eventOptions?.onmessage?.({
+      event: 'message.created',
+      data: JSON.stringify({ type: 'message.created', payload } satisfies ChatEvent),
+      id: '',
+      retry: undefined,
+    })
+    expect(firstEvent).toHaveBeenCalledWith({ type: 'message.created', payload })
+    expect(secondEvent).toHaveBeenCalledWith({ type: 'message.created', payload })
+    first.close()
+    second.close()
+  })
+
   it('accepts a complete conversation update and rejects inconsistent or unwrapped data', () => {
     const update = {
       type: 'conversation.updated',

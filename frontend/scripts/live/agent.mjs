@@ -3,12 +3,12 @@ export async function agent({ page, expect, snap, sql }) {
   const counts = () =>
     sql('SELECT (SELECT COUNT(*) FROM wb_task),(SELECT COUNT(*) FROM wb_question_thread)')[0].map(Number)
   const status = (id) => sql(`SELECT run_status FROM agent_run WHERE id=${id}`)[0]?.[0]
-  const modal = page.getByRole('dialog', { name: 'AI 助手' })
-  const editor = modal.getByLabel('向 AI 助手提问')
+  const modal = page.locator('[data-agent-panel]')
+  const editor = modal.getByLabel('向 Agent 提问')
   const confirm = modal.locator('[data-action="confirm-approval"]')
   const reject = modal.locator('[data-action="reject-approval"]')
   async function submit(prompt) {
-    await modal.getByRole('button', { name: /新建对话/ }).click()
+    await modal.getByRole('button', { name: /新对话/ }).click()
     await editor.fill(prompt)
     const created = page.waitForResponse(
       (r) => r.request().method() === 'POST' && /\/api\/agent\/sessions\/\d+\/runs$/.test(r.url()),
@@ -22,17 +22,17 @@ export async function agent({ page, expect, snap, sql }) {
     expect(Number.isSafeInteger(runId)).toBe(true)
     return runId
   }
-  async function post(path) {
-    return page.evaluate(async (path) => {
+  async function post(path, body) {
+    return page.evaluate(async ({ path, body }) => {
       const r = await fetch(path, {
         method: 'POST',
-        headers: { Authorization: 'Bearer ' + sessionStorage.getItem('astra.session.token') },
+        headers: { Authorization: 'Bearer ' + sessionStorage.getItem('astra.session.token'), 'Content-Type': 'application/json' },
+        body,
       })
       return r.status
-    }, path)
+    }, { path, body })
   }
   await page.goto('/work')
-  await page.getByRole('button', { name: 'AI 助手', exact: true }).click()
   for (const mode of ['confirm', 'reject', 'cancel']) {
     const [tasks, questions] = counts()
     const id = await submit('创建专线复测任务，演练 ' + mode)
@@ -51,11 +51,13 @@ export async function agent({ page, expect, snap, sql }) {
       const path = '/api/agent/approvals/' + approval[0] + '/' + mode
       const accepted = page.waitForResponse((r) => r.url().endsWith(path) && r.request().method() === 'POST')
       await (mode === 'confirm' ? confirm : reject).click()
-      expect((await accepted).status()).toBe(200)
+      if (mode === 'confirm') await modal.locator('[data-action="confirm-final-approval"]').click()
+      const result = await accepted
+      expect(result.status()).toBe(200)
       await expect.poll(() => status(id), { timeout: 15000 }).toBe('SUCCEEDED')
       if (mode === 'confirm') {
         expect(counts()).toEqual([tasks + 1, questions])
-        expect(await post(path)).toBe(200)
+        expect(await post(path, result.request().postData())).toBe(200)
       }
     }
     await expect.poll(() => status(id)).toBe(mode === 'cancel' ? 'CANCELLED' : 'SUCCEEDED')
@@ -70,7 +72,6 @@ export async function agent({ page, expect, snap, sql }) {
     }
   }
   await page.reload()
-  await page.getByRole('button', { name: 'AI 助手', exact: true }).click()
   const before = counts()
   const id = await submit('延时创建专线复测任务')
   await modal.locator('button.stop').click()

@@ -17,6 +17,7 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock('../api/skills', () => ({
   createSkill: apiMocks.createSkill,
   skillToolDefinitions: [
+    { name: 'query_workbench', label: '工作台查询', kind: '只读', description: '查询工作台' },
     { name: 'analyze_event', label: '事件分析', kind: '只读', description: '分析事件' },
     { name: 'summarize_conversation', label: '会话摘要', kind: '只读', description: '总结会话' },
     { name: 'draft_reply', label: '回复草拟', kind: '只读', description: '草拟回复' },
@@ -104,6 +105,14 @@ describe('SkillsView', () => {
     await view.get('[data-testid="skills-search"]').setValue('会议')
     expect(view.find('[data-skill-id="7"]').exists()).toBe(false)
     expect(view.get('[data-skill-id="8"]').text()).toContain('已停用')
+  })
+
+  it('renders all six Agent tools in the Skill editor', async () => {
+    const view = mountView()
+    await flushPromises()
+    await view.get('[data-action="create-skill"]').trigger('click')
+    expect(view.findAll('.tool-option')).toHaveLength(6)
+    expect(view.text()).toContain('工作台查询')
   })
 
   it('validates required fields and prevents duplicate save requests', async () => {

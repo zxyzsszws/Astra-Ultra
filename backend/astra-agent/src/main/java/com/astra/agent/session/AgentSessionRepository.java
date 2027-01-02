@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Optional;
 
 public interface AgentSessionRepository {
+  void lockUserSessions(long userId);
+
   AgentSession insert(AgentSession session);
 
   void update(AgentSession session);

@@ -1,3 +1,5 @@
+import { beginSession, endSession, readToken, saveToken } from './sessionState'
+import { useWorkspace } from './workspace'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { api, ApiError } from '../api/client'
@@ -13,15 +15,23 @@ export const roleNames = {
 } satisfies Record<Schemas['Role'], string>
 
 export const useAuth = defineStore('auth', () => {
-  const token = ref(sessionStorage.getItem(sessionKey) ?? '')
+  const token = ref(readToken(sessionKey))
+  const workspace = useWorkspace()
+  function identify(profile: Schemas['UserProfile'], fresh = false) {
+    beginSession(profile.id, profile.role, fresh)
+    workspace.restore(profile.role)
+    user.value = profile
+  }
   const user = ref<Schemas['UserProfile']>()
   const restoring = ref(false)
   const unavailable = ref(false)
-  const home = computed(() => (user.value?.role === 'ADMIN' ? '/admin/users' : '/work'))
+  const home = computed(() => (user.value?.role === 'ADMIN' ? '/admin/users' : '/messages'))
   let pending: Promise<'disabled' | undefined> | undefined
 
   function clear() {
-    sessionStorage.removeItem(sessionKey)
+    saveToken(sessionKey, '')
+    endSession()
+    workspace.restore('ADMIN')
     user.value = undefined
     token.value = ''
     unavailable.value = false
@@ -30,9 +40,9 @@ export const useAuth = defineStore('auth', () => {
   async function signIn(credentials: Schemas['LoginRequest']) {
     const result = await api.login(credentials)
     if (result.user.status !== 'ACTIVE') return false
-    sessionStorage.setItem(sessionKey, result.token)
+    saveToken(sessionKey, result.token)
     token.value = result.token
-    user.value = result.user
+    identify(result.user, true)
     return true
   }
 
@@ -50,7 +60,7 @@ export const useAuth = defineStore('auth', () => {
           clear()
           return 'disabled' as const
         }
-        user.value = profile
+        identify(profile)
       })
       .catch((error): 'disabled' | undefined => {
         if (current !== token.value) return

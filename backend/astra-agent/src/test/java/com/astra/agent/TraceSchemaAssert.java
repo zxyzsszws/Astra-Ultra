@@ -28,7 +28,13 @@ public final class TraceSchemaAssert {
         assertThat(((Number) payload.get("sessionId")).longValue()).isPositive();
       }
       case STATUS -> {
-        exactKeys(payload, Set.of("status"), Set.of("status", "message"));
+        exactKeys(payload, Set.of("status"), Set.of("status", "message", "progress"));
+        if (payload.containsKey("progress")) {
+          JsonNode progress = json.valueToTree(payload.get("progress"));
+          assertThat(fieldNames(progress)).contains("phase", "toolCallId", "readCount", "processedCount");
+          assertThat(progress.path("phase").asText()).isIn("READ", "MAP", "REDUCE", "FINAL");
+          assertThat(progress.path("processedCount").asInt()).isBetween(0, progress.path("readCount").asInt());
+        }
         assertThat(payload.get("status")).isInstanceOf(String.class);
       }
       case TEXT_DELTA -> {
@@ -49,7 +55,18 @@ public final class TraceSchemaAssert {
       }
       case TOOL_RESULT -> {
         exactKeys(payload, Set.of("toolCallId", "toolName", "status", "resultSummary"),
-            Set.of("toolCallId", "toolName", "status", "resultSummary", "refs"));
+            Set.of("toolCallId", "toolName", "status", "resultSummary", "refs", "coverage"));
+        if (payload.containsKey("coverage")) {
+          JsonNode coverage = json.valueToTree(payload.get("coverage"));
+          assertThat(fieldNames(coverage)).contains("scope", "state", "readCount", "processedCount");
+          assertThat(coverage.path("scope").asText()).isIn("DATE_RANGE", "SELECTED", "ALL");
+          assertThat(coverage.path("state").asText()).isIn("COMPLETE", "EMPTY", "PARTIAL");
+          if (coverage.path("state").asText().equals("PARTIAL")) {
+            assertThat(coverage.path("reason").asText()).isNotBlank();
+          } else {
+            assertThat(coverage.path("totalCount").asInt(-1)).isEqualTo(coverage.path("processedCount").asInt());
+          }
+        }
         assertThat(((Number) payload.get("toolCallId")).longValue()).isPositive();
         assertThat(ToolName.find(String.valueOf(payload.get("toolName")))).isPresent();
         assertThat(event.payload().get("status")).isIn(
@@ -123,7 +140,7 @@ public final class TraceSchemaAssert {
         assertThat(ref).containsKey("eventId");
       }
       if (ref.containsKey("eventId")) {
-        assertThat(ref.get("type")).isEqualTo("TASK");
+        assertThat(ref.get("type")).isIn("TASK", "QUESTION");
       }
     }
   }
