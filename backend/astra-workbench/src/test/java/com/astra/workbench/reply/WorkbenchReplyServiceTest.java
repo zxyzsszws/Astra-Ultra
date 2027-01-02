@@ -232,6 +232,11 @@ class WorkbenchReplyServiceTest {
         assertBusinessError(() -> service.reply(u008, new WorkbenchDtos.ReplyRequest(
             4L, null, "引用只读背景", null, List.of(660L)), null, "req"),
             ErrorCode.VALIDATION_ERROR);
+        assertBusinessError(() -> service.reply(u008, new WorkbenchDtos.ReplyRequest(
+            4L, 20L, "回复引用不能绕过背景限制", 660L, List.of(803L)), null, "req"),
+            ErrorCode.VALIDATION_ERROR);
+        assertThat(store.listQuestionReplies()).isEmpty();
+        assertThat(store.findQuestion(20L).orElseThrow().getStatus()).isEqualTo("OPEN");
         assertThat(seed.messages()).hasSize(11);
         assertThat(audit.entries()).isEmpty();
     }

@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -51,7 +52,7 @@ class WorkbenchSampleHttpTest {
     }
 
     @BeforeAll
-    static void importAfterMigration(@Autowired org.flywaydb.core.Flyway flyway) throws Exception {
+    static void importAfterMigration(@Autowired Flyway flyway) throws Exception {
         assertThat(flyway.info().pending()).isEmpty();
         Path seed = Path.of("../../database/02_seed_sample.sql").toAbsolutePath().normalize();
         MYSQL.copyFileToContainer(MountableFile.forHostPath(seed), "/tmp/sample.sql");
@@ -84,12 +85,39 @@ class WorkbenchSampleHttpTest {
     }
 
     @Test
+    void eventFourKeepsSharedEvidenceSeparateFromActualReplies() {
+        JsonNode detail = get(8, "items/event/4");
+        JsonNode questions = detail.required("questions");
+        assertThat(questions.get(0).required("id").intValue()).isEqualTo(30);
+        assertThat(questions.get(1).required("id").intValue()).isEqualTo(21);
+        JsonNode source = detail.required("sources").findParents("conversationId").stream()
+            .filter(ref -> ref.required("id").intValue() == 4838).findFirst().orElseThrow();
+        assertThat(source.required("conversationId").intValue()).isOne();
+        assertThat(source.required("conversationName").textValue()).isNotBlank();
+        assertThat(source.required("senderName").textValue()).isNotBlank();
+        OffsetDateTime sent = OffsetDateTime.parse(source.required("sentAt").textValue());
+        for (int i = 0; i < 2; i++) {
+            JsonNode question = questions.get(i);
+            assertThat(question.required("sourceMessageIds").get(0).intValue()).isEqualTo(4838);
+            assertThat(question.required("askedBy").required("name")).isNotEqualTo(source.get("senderName"));
+            assertThat(OffsetDateTime.parse(question.required("askedAt").textValue())).isAfter(sent);
+        }
+        assertThat(questions.get(0).required("replies").size()).isZero();
+        assertThat(questions.get(1).required("replies").get(0).required("messageId").intValue()).isEqualTo(4838);
+        assertThat(questions.get(2).required("sourceMessageIds").size()).isEqualTo(2);
+    }
+
+    @Test
     void allSevenCardsParseWithAndWithoutPrimaryConversation() {
         JsonNode cards = get(2, "events/overviews?eventIds=17,18,9,13,8,5,2");
         assertThat(cards.findValuesAsText("eventId")).containsExactly("17", "18", "9", "13", "8", "5", "2");
         for (JsonNode card : cards) {
             int id = card.required("eventId").intValue();
             OffsetDateTime.parse(card.required("updatedAt").textValue());
+            JsonNode detail = get(2, "items/event/" + id);
+            assertThat(detail.required("updatedAt")).isEqualTo(card.get("updatedAt"));
+            assertThat(detail.required("questions").size()).isEqualTo(card.required("questionCount").intValue());
+            assertThat(detail.required("tasks").size()).isEqualTo(card.required("taskCount").intValue());
             for (String field : List.of("code", "title", "ownerName", "progressSummary", "nextStep")) {
                 assertThat(card.required(field).isTextual()).as(field).isTrue();
             }

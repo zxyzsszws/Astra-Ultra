@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.astra.common.error.BusinessException;
 import com.astra.common.error.ErrorCode;
 import com.astra.common.security.CurrentUser;
+import com.astra.core.api.MessageQuery;
 import com.astra.workbench.api.WorkbenchQueryService;
 import com.astra.workbench.store.entity.WbEvent;
 import com.astra.workbench.store.entity.WbEventEvidence;
@@ -22,6 +23,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
@@ -296,6 +298,100 @@ class WorkbenchIter3ReadModelTest {
         assertThat(event3.completedTaskCount()).isZero();
         assertThat(event3.ownerName()).isEqualTo("待核实");
         assertThat(event3.conversationName()).isEqualTo("传输维护协同群");
+    }
+
+    @Test
+    void progressUsesDatedFactsOnlyWhileEvidenceRetainsBackgroundAndEmptySummaries() {
+        addEvent3();
+        addEvidence(101, 660, "结果", "早期结果", "NORMAL");
+        addEvidence(102, 814, "进展或结果", "  ", "NORMAL");
+        addEvidence(103, 586, "进展", "只读记录", "CONTEXT_ONLY");
+        addEvidence(104, 629, "建议", "尚未执行", "NORMAL");
+        addEvidence(105, 819, "进展", "不可见记录", "NORMAL");
+        var detail = readModel.getItem(u008, "event", 3);
+        assertThat(detail.progress().messageIds()).containsExactly(660L, 803L);
+        assertThat(detail.progress().summary()).isEqualTo("龙湖核心告警。");
+        assertThat(detail.progress().evidenceTime()).isEqualTo(seed.message(803).sentAt());
+        assertThat(detail.evidence()).extracting(WorkbenchDtos.EventEvidenceDto::messageId)
+            .containsExactly(814L, 803L, 660L, 629L, 586L);
+        assertThat(detail.evidence().get(0).summary()).isBlank();
+        seed.removeConversationMember(4, 8);
+        var remaining = readModel.getItem(u008, "event", 3);
+        assertThat(remaining.progress()).isEqualTo(new WorkbenchDtos.WorkbenchProgress("", null, List.of()));
+        assertThat(readModel.eventOverviews(u008, List.of(3L)).get(0).progressSummary()).isEmpty();
+    }
+
+    @Test
+    void evidenceTiesUseEvidenceIdInBothDirections() {
+        var message = seed.message(803);
+        seed.putMessage(new MessageQuery.Message(700L, "MA000700", 4L, message.senderId(),
+            message.senderName(), "同刻记录", message.sentAt(), null, Set.of()));
+        addEvent3();
+        addEvidence(110, 700, "进展", "同刻记录", "NORMAL");
+        var detail = readModel.getItem(u008, "event", 3);
+        assertThat(detail.evidence()).extracting(WorkbenchDtos.EventEvidenceDto::messageId)
+            .containsExactly(700L, 803L);
+        assertThat(detail.progress().messageIds()).containsExactly(803L, 700L);
+    }
+
+    @Test
+    void sharedSourcesAndCrossConversationRepliesAreRecheckedAfterRevocation() {
+        addReply(1, 20, 814, 5, "2026-12-30T12:00:00");
+        addReply(2, 20, 803, 11, "2026-12-29T10:00:00");
+        var detail = readModel.getItem(u008, "question", 20);
+        assertThat(detail.sources()).extracting(WorkbenchDtos.SourceMessageRef::id)
+            .containsExactly(803L, 814L);
+        seed.removeConversationMember(1, 8);
+        var clipped = readModel.getItem(u008, "question", 20);
+        assertThat(clipped.sources()).extracting(WorkbenchDtos.SourceMessageRef::id).containsExactly(803L);
+        assertThat(clipped.questions().get(0).replies()).extracting(WorkbenchDtos.QuestionReplyDto::messageId)
+            .containsExactly(803L);
+        assertThat(readModel.requireQuestion(u008, 20).sourceMessageIds()).containsExactly(803L);
+        seed.removeConversationMember(4, 8);
+        assertBusinessError(() -> readModel.getItem(u008, "question", 20), ErrorCode.NOT_FOUND);
+        assertThat(readModel.eventOverviews(u008, List.of(2L))).isEmpty();
+    }
+
+    @Test
+    void detailAndConversationUseTheirOwnQuestionOrderAndChronologicalReplies() {
+        var older = store.findQuestion(24L).orElseThrow();
+        older.setEventId(2L);
+        older.setAskedAt(LocalDateTime.parse("2026-11-01T00:00:00"));
+        store.putQuestion(older);
+        addReply(7, 20, 660, 11, "2026-12-29T10:01:00");
+        addReply(8, 20, 803, 11, "2026-12-29T10:00:00");
+        var detail = readModel.getItem(u008, "event", 2);
+        assertThat(detail.questions()).extracting(WorkbenchDtos.QuestionDto::id).containsExactly(20L, 24L);
+        assertThat(detail.questions().get(0).replies()).extracting(WorkbenchDtos.QuestionReplyDto::messageId)
+            .containsExactly(803L, 660L);
+        var questions = readModel.listConversationQuestions(u008, 4, 1, 2).items();
+        assertThat(questions).extracting(WorkbenchDtos.ConversationQuestionItem::id).containsExactly(24L, 20L);
+        assertThat(questions.get(1).replyMessageIds()).containsExactly(803L, 660L);
+    }
+
+    @Test
+    void visibleQuestionUpdateCountsButAHiddenReplyCannotAdvanceTheCard() {
+        var updated = LocalDateTime.parse("2026-12-30T08:00:00");
+        store.updateQuestionStatus(20L, "REOPENED", updated);
+        var card = readModel.eventOverviews(u008, List.of(2L)).get(0);
+        assertThat(card.updatedAt()).isEqualTo(WorkbenchSupport.toOffset(updated));
+        assertThat(readModel.getItem(u008, "event", 2).updatedAt()).isEqualTo(card.updatedAt());
+        addReply(1, 20, 819, 2, "2026-12-31T08:00:00");
+        store.updateQuestionStatus(20L, "REPLIED", updated.plusDays(1));
+        assertThat(readModel.eventOverviews(u008, List.of(2L)).get(0).updatedAt())
+            .isBefore(WorkbenchSupport.toOffset(updated.plusDays(1)));
+    }
+
+    private void addEvidence(long id, long messageId, String kind, String summary, String useType) {
+        WbEventEvidence evidence = new WbEventEvidence();
+        evidence.setId(id);
+        evidence.setEventId(3L);
+        evidence.setMessageId(messageId);
+        evidence.setKind(kind);
+        evidence.setSummary(summary);
+        evidence.setUseType(useType);
+        evidence.setSortOrder((int) id);
+        store.putEvidence(evidence);
     }
 
     @Test

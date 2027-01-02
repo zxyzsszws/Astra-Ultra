@@ -168,7 +168,7 @@ class WorkbenchReadModelTest {
             .isEqualTo("监控侧确认接续后正常，三条专线均通过复测。");
         assertThat(detail.progress().evidenceTime())
             .isEqualTo(OffsetDateTime.parse("2026-11-03T11:28:00+08:00"));
-        assertThat(detail.progress().messageIds()).containsExactly(660L, 803L, 814L);
+        assertThat(detail.progress().messageIds()).containsExactly(803L, 814L);
 
         assertThat(detail.evidence()).hasSize(3);
         assertThat(detail.evidence()).extracting(WorkbenchDtos.EventEvidenceDto::messageId)

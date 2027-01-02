@@ -114,7 +114,7 @@ class WorkbenchControllerTest {
             .andExpect(jsonPath("$.data.code").value("YS-1102"))
             .andExpect(jsonPath("$.data.progress.summary")
                 .value("监控侧确认接续后正常，三条专线均通过复测。"))
-            .andExpect(jsonPath("$.data.progress.messageIds", hasSize(3)))
+            .andExpect(jsonPath("$.data.progress.messageIds", hasSize(2)))
             .andExpect(jsonPath("$.data.questions[0].code").value("Q-101"))
             .andExpect(jsonPath("$.data.questions[0].sourceMessageIds", hasSize(2)))
             .andExpect(jsonPath("$.data.tasks[0].code").value("TASK-001"))
@@ -217,6 +217,16 @@ class WorkbenchControllerTest {
     }
 
     @Test
+    void blankConversationNameIsOmittedOnlyFromOptionalSourceMetadata() throws Exception {
+        mockMvcFor(2).perform(get("/api/workbench/items/event/2"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.sources[?(@.id == 809)].conversationName").isEmpty())
+            .andExpect(jsonPath("$.data.sources[?(@.id == 809)].sentAt", hasSize(1)))
+            .andExpect(jsonPath("$.data.sources[?(@.id == 809)].senderName", hasSize(1)))
+            .andExpect(jsonPath("$.data.evidence[?(@.messageId == 809)].conversationName", hasSize(1)));
+    }
+
+    @Test
     void iter3QuickFiltersCandidatesAndEventOverviewsExposeContractFields() throws Exception {
         addTask(3L, "TASK-003", 8L, "ASSIGNED", 803L);
         addTask(4L, "TASK-004", 8L, "COMPLETED", 803L);
@@ -240,6 +250,10 @@ class WorkbenchControllerTest {
             .andExpect(jsonPath("$.data.items[0].itemId").value(2))
             .andExpect(jsonPath("$.data.items[0].matchedTaskIds", hasSize(1)))
             .andExpect(jsonPath("$.data.items[0].matchedTaskIds[0]").value(3));
+
+        mvc.perform(get("/api/workbench/events")
+                .param("quickFilter", "awaitingReply", "myTasks"))
+            .andExpect(status().isBadRequest());
 
         mvc.perform(get("/api/workbench/events")
                 .param("quickFilter", "bad").requestAttr("requestId", "req_mvc"))

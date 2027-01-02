@@ -60,7 +60,10 @@ public final class WorkbenchDtos {
                           String status, String dueText, OffsetDateTime completedAt,
                           List<Long> sourceMessageIds, PersonalTodoDto personalTodo) {}
 
-    public record SourceMessageRef(long id, String code, long conversationId) {}
+    public record SourceMessageRef(long id, String code, long conversationId,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) OffsetDateTime sentAt,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) String conversationName,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) String senderName) {}
 
     public record WorkbenchProgress(String summary, OffsetDateTime evidenceTime, List<Long> messageIds) {}
 
