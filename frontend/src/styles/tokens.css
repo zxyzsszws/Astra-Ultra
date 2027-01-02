@@ -385,6 +385,8 @@
   --workspace-button-radius: 9px;
   --workspace-button-size: 15px;
   --workspace-button-padding: 8px 17px;
+  --workspace-button-reply-padding: 6px 12px;
+  --workspace-button-config-height: 40px;
   --workspace-admin-input-height: 42px;
   --workspace-admin-input-radius: 8px;
   --workspace-admin-input-size: 14px;

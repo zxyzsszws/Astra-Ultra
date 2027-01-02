@@ -348,7 +348,7 @@
     "detailTitle": { "size": "28px", "weight": 700, "line": 1.4 },
     "answer": { "size": "16px", "weight": 400, "line": 1.75 },
     "text": "#202832",
-    "button": { "base": "#205EBE", "hover": "#174EA6", "active": "#0F3579", "radius": "9px", "size": "15px", "padding": "8px 17px" },
+    "button": { "base": "#205EBE", "hover": "#174EA6", "active": "#0F3579", "radius": "9px", "size": "15px", "padding": "8px 17px", "replyPadding": "6px 12px", "configHeight": "40px" },
     "adminInput": { "height": "42px", "radius": "8px", "size": "14px", "inset": "13px" },
     "chevron": "16px",
     "touchMin": "40px",
