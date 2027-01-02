@@ -143,6 +143,20 @@ class WorkbenchControllerTest {
     }
 
     @Test
+    void invisibleParentAndLegacyReplyKeepOnlyContractNullableFields() throws Exception {
+        mvc.perform(get("/api/workbench/items/question/901"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.updatedAt").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.data.eventId").value(nullValue()))
+            .andExpect(jsonPath("$.data.questions[0].eventCode").value(nullValue()));
+        mvc.perform(post("/api/workbench/replies").contentType("application/json")
+                .content("{\"targetConversationId\":4,\"content\":\"兼容旧请求\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.message.replyTo").value(nullValue()))
+            .andExpect(jsonPath("$.data.question").doesNotHaveJsonPath());
+    }
+
+    @Test
     void replyAndPersonalTodoEndpointsUseContractPathsAndIdempotency() throws Exception {
         addTask(3L, "TASK-003", 8L, "ASSIGNED", 803L);
         String body = "{\"targetConversationId\":4,\"questionId\":20,"
