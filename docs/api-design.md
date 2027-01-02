@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | v0.3.0（已确认的目标，交付进度见验收门禁） |
-| 日期 | 2027-01-01 |
+| 版本 | v0.4.1（#69、#72 目标，交付进度见验收门禁） |
+| 日期 | 2027-01-02 |
 | 契约文件 | **`docs/openapi.yaml`**（OpenAPI 3.0.3） |
 | 输入 | `docs/requirements.md`、`docs/domain-model.md`、`docs/ui-design.md`、`docs/database-design.md`、`docs/technical-design.md` |
 | 配套验证 | 在 frontend 执行 `npm run api:check`，输出当前操作、模型和引用计数 |
@@ -51,7 +51,7 @@
 - 聊天和工作台回复均执行 BR-13。发送人、会话、引用、正文在 60 秒内相同需查重；可额外传 X-Idempotency-Key（同一发送人和会话下原请求键保留 24 小时，重试复用该键）。完整请求相同返回 200、同一 message.id、deduplicated=true；不同入口、问题、引用证据或提及等参数冲突返回 409 CONFLICT，不补绑或谎报成功。首次成功 deduplicated=false。详见技术方案 §3.4。
 - 审批仅限本人。确认同参幂等，异参、反向、已过期或取消后确认返回 409。过期记 REJECTED，工具置 CANCELLED；主动拒绝工具置 REJECTED。等待不计入执行时间，独立有效 10 分钟。
 - 同一用户跨会话最多一个 `RUNNING/WAITING_APPROVAL`，违反返回 `409 AGENT_RUN_ACTIVE`，通过 `GET /api/agent/runs/active` 恢复。
-- 问题答复：只能通过 `POST /api/workbench/replies`（可带 `questionId`）完成：由 workbench 编排，在同一事务内调用 core 发送普通消息 + 写 `wb_question_reply` + 将问题状态置 `REPLIED`；`POST /api/conversations/{conversationId}/messages` 是 core 的普通聊天接口，不接收 `questionId`、不访问工作台表、不改变问题状态。
+- 问题答复：只能通过 `POST /api/workbench/replies`（绑定 `questionId`）完成：由 workbench 编排，在同一事务内调用 core 发送普通消息 + 写 `wb_question_reply` + 将问题状态置 `REPLIED`；`POST /api/conversations/{conversationId}/messages` 是 core 的普通聊天接口，不接收 `questionId`、不访问工作台表、不改变问题状态。
 
 ---
 
@@ -102,7 +102,7 @@
 | `GET /api/workbench/candidates` | `type=EVENT` 或 `QUESTION`，按 `q` 分页查找可见对象 | FR-WB-09、FR-AGENT-01/06 |
 | `GET /api/workbench/events/overviews` | `eventIds=2,7`，每批 1～20 个去重 ID，按序返回可见子集 | FR-WB-13、FR-AGENT-05 |
 | `GET /api/workbench/items/{itemType}/{itemId}` | 事件/独立问题详情（进展、问题、任务、证据、个人待办） | FR-WB-05 |
-| `POST /api/workbench/replies` | 工作台回复（已有可写会话、证据引用、可选关联问题） | FR-WB-06、FR-MSG-10 |
+| `POST /api/workbench/replies` | 就地答复，带当前问题、已有可写会话及可选证据；仅旧调用兼容无问题 | FR-WB-06、FR-MSG-10 |
 | `PUT /api/workbench/tasks/{taskId}/personal-todo` | 加入/编辑个人待办 | FR-WB-07 |
 | `DELETE /api/workbench/tasks/{taskId}/personal-todo` | 取消个人待办 | FR-WB-07 |
 
@@ -129,7 +129,7 @@
 
 | 方法与路径 | 说明 | 需求 |
 |---|---|---|
-| `GET /api/admin/users` | 账号列表/统计/搜索（q、role、status、分页） | FR-ADMIN-01 |
+| `GET /api/admin/users` | 账号列表/统计/搜索（q、departmentId、role、status、分页） | FR-ADMIN-01 |
 | `PATCH /api/admin/users/{userId}/status` | 启用/停用账号（内置管理员不可停用） | FR-ADMIN-01、FR-AUTH-03/05 |
 | `PATCH /api/admin/users/{userId}/role` | 修改角色（不能移除最后一个 ADMIN） | FR-ADMIN-01 |
 | `GET /api/admin/skills` | Skill 列表 | FR-ADMIN-02 |
@@ -143,12 +143,16 @@
 
 ---
 
-### 2.7 Iter 3 调用约定（OpenAPI 0.3.0）
+### 2.7 调用约定（OpenAPI 0.4.1）
+
+- [#72](https://github.com/zxyzsszws/Astra-Ultra/issues/72)：仅 ADMIN 查询账号。先按正整数 `departmentId` 精确匹配，与其他条件取交集，再计数和分页；非法值 400，合法无命中 200 空页。`total` 为命中数；`stats` 仍为全量。每页含相同的 `departmentOptions`（所有账号所属部门，含停用，按 id 去重升序，仅 id/name；无部门时 `[]`）。不增加通讯录权限。先部署 core，再启用前端；缺字段的旧响应禁用部门选择，若已选条件在切换版本后无法兑现则提示重置，不能展示成筛选成功。
+- Skill 更新沿用 `SkillUpsertRequest`。必须显式传 `allowedTools`，空数组保留为零授权，不得解释为未指定 Skill；存量授权不随工具注册自动增长。编辑历史长值不得截断。
 
 - 候选复用 `q/page/pageSize`，先裁剪权限再分页、计数。会话用原 `listConversations`；消息正文检索由 Core 完成。定位即使命中缓存也要重新请求 `GET /api/messages/{messageId}`。稳定摘要分页只在 Java 公开端口提供。
-- 快捷筛选与分类、关键词取交集。`counts` 在分类和分页前计算，同一事件只占一行。`matchedQuestionIds`、`matchedTaskIds` 给出全部匹配项，导航与刚取回的可见 ID 取交集；数据变化时刷新。事件级消息不传 `questionId`。
+- 快捷筛选与分类、关键词取交集。`counts` 在分类和分页前计算，同一事件只占一行。`matchedQuestionIds`、`matchedTaskIds` 只控制导航，与刚取回的可见 ID 取交集；数据变化时刷新。就地答复固定当前问题 ID，禁止由筛选覆盖。现行详情无普通发送，兼容旧调用时省略 `questionId` 仍不改状态。
 - `WorkbenchDetail.updatedAt` 与概览按相同可见数据计算；问题来源用 `sourceMessageIds` 关联 `sources`。仅当可确定唯一来源会话且已从会话列表或详情取得 `canSend=true` 时默认选中。旧响应缺字段时不推定目标可写。切换时清除跨会话引用，发送时服务端重新校验。
-- `POST .../runs` 先返回 `RunCreated`，再订阅 SSE。用户级冲突时查询 active，复用本人 `sessionId/runId`。`tool_result.refs` 驱动卡片和定位；按运行去重并批量读取概览。历史记录从 `AgentRunDetail.traceEvents` 恢复引用，失权对象不使用旧数据回填。
+- #69 A1/A2：`WorkbenchDetail.updatedAt`、`EventOverview.conversationName` 无值时省略，必需且可空的 `eventId/eventCode` 等仍返回 null。`SourceMessageRef` 可补 `sentAt/conversationName/senderName`；由 workbench 用可见证据和 core 公开服务批量取得，不猜时间或补正文。旧数据缺元信息时使用同 ID 可见证据或中性来源描述。`QuestionReply.messageId` 对应实际答复，`Question.sourceMessageIds` 只证明关联；当前无独立原始提问标识时使用「相关证据」。点击仍需重新鉴权。
+- `POST .../runs` 先返回 `RunCreated`，再订阅 SSE。用户级冲突时查询 active，复用本人 `sessionId/runId`。`tool_result.refs` 保留过程引用；事件卡只由[最终选集](#answer-items)驱动。
 - `approval_required` 只给索引及脱敏摘要。未决详情经本人鉴权读取，过期或已决返回 409。新前端确认例：`{"arguments":{"eventId":2,"text":"核对复测结果","ownerId":null,"dueText":null,"sourceMessageIds":[803]}}`。以持久化工具名选择 `ApprovedQuestion` 或 `ApprovedTask`，拒绝未知字段、错分支、空白必填和非法日期；来源列表必传、允许空。旧客户端无 body 仅能确认合法完整原稿。
 - 表单校验失败 400 保持待审批；越权 403/404 不泄露对象；同一批准内容重试返回原决定，异参返回 409 `CONFLICT`，反向、过期或取消后确认返回 409 `APPROVAL_ALREADY_DECIDED`。规范化可空字段、去除文本首尾空白、来源按去重 ID 集合比较。`ApprovalResult` 表示决定；最终写入结果以 `tool_result` 或运行详情为准。
 
@@ -187,11 +191,30 @@ data: {"conversationId":4,"messageId":10086,"senderId":8,"sentAt":"2026-11-03T11
 | `approval_required` | `{ approvalId, toolCallId, toolName, summary, expiresAt }` | 写入 Tool 等待用户确认；前端展示确认卡片 |
 | `approval_decided` | `{ approvalId, decision, toolStatus }` | 用户确认/拒绝/超时后的状态 |
 | `error` | `{ code, message, retryable }` | 可读错误；客户端可重试/提示 |
-| `run_finished` | `{ status, messageId?, errorCode? }` | 终止事件；随后服务端关闭流 |
+| `run_finished` | `{ status, messageId?, errorCode?, answerItems? }` | 终止事件；随后服务端关闭流 |
 
 - **写入 Tool 审批流程**：`tool_call`（readOnly=false）→ `approval_required` → 前端调 `POST /api/agent/approvals/{approvalId}/confirm|reject` → 服务端恢复运行 → `approval_decided` → `tool_result` → 后续文本/完成。确认/取消的 REST 响应 `ApprovalResult` 同时返回，SSE 负责同步左栏/流程。
 - `contextRefs`：发送 `[{type,id}]`，最多 20 项，按类型和内部 ID 去重。字段缺省继承、`[]` 清空、非空替换，显式 null 非法；新前端始终传全量。服务端校验 EVENT/QUESTION/CONVERSATION/MESSAGE 全集，拒绝不可见对象，不调用模型。
 - 断开重连：前端重连时带 `afterSeq`（本 Run 最后连续处理的 `seq`，初始 0；按 runId + seq 去重，发现缺口重新拉取）；已结束运行重放后关闭；等待审批期间保持心跳，超时由 Run/审批 TTL 控制。
+
+<a id="answer-items"></a>
+
+#### 最终事件选集（FR-AGENT-12，#69 B1）
+
+唯一传输位置为 `run_finished.payload.answerItems`；历史在 `AgentRunDetail.traceEvents` 读取同一终态。结构和双卡实例见 [OpenAPI](openapi.yaml) `RunFinishedPayload`、`AnswerItem`、`AnswerSource`。无新接口、工具、事件类型或库表。
+
+| 结果 | 字段与消费规则 |
+|---|---|
+| 成功且有选卡 | `SUCCEEDED` + 有序非空数组。每项为 `event:{type:"EVENT",id,code}` 和至少一条 `sources:[{ref:ToolReference,label:string}]`。标签由服务端生成且只作纯文本；定位按 `ref.type/id` 重新鉴权。 |
+| 已确认无选卡 | `SUCCEEDED` + `[]`，不请求概览。仅在查询完整且确无匹配时正文可以说没有匹配；不能以数组长度代替业务结论。 |
+| 部分可用 | 仅保留通过验证的项，先通过 `status.message` 及正文说明范围/缺口。无法核验任何项时省略字段并提示，不补全或降级为 `[]`。 |
+| 非事件回答、旧记录或未成功 | 缺省，禁止传 null。保留允许查看的正文、原时间与可验证的过程引用；失败、取消和超时按实际终态展示。遇到不合法扩展不得重试写操作、卡住运行或展示整批候选。 |
+
+服务端按事件主键首次出现保序，同事件合并有效来源（`type,id` 去重）；只展示选中来源，折叠列表跨卡去重。前端分批请求 `GET /api/workbench/events/overviews`（每批 ≤20），按事件主键映射回选中顺序，禁止使用返回顺序、逐卡查详情或从 Markdown 识别对象。概览缺项立即清对应旧数据；加载失败可独立重试，正文不丢失。
+
+实时、重连、刷新、历史详情均校验 Run 归属、当前身份、可见性及来源归属。撤权删除对应引用和标签，来源全部失效时删除该项；全被裁剪则省略选集并提示不可用。正文、工具摘要或增量无法安全分离时整体隐藏受影响内容，保持事件序号连续，不回退缓存。旧记录不重新调用模型。
+
+**发布顺序**：0.3 前端对终态做字段白名单校验。先发布兼容缺省、空和非空的前端（含实时与历史解析、旧运行测试），确认旧页面已退出或刷新后，再启用服务端输出；混用时保持旧输出。回滚先停新输出，历史读取端保留兼容，禁止把旧解析器直接指向已写入新结构的历史。
 
 ---
 

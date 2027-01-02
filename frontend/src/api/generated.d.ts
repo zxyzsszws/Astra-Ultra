@@ -358,7 +358,7 @@ export interface paths {
         put?: never;
         /**
          * 工作台回复（真实发送消息；绑定问题即置为已回复；幂等）
-         * @description 重复提交返回已有消息和实际绑定的问题。相同消息去重命中但问题或其他参数不一致时返回 409，禁止补绑。
+         * @description 详情就地答复必须带当前问题 questionId；省略仅保留旧调用兼容。重复提交返回已有消息和实际绑定的问题。相同消息去重命中但问题或其他参数不一致时返回 409，禁止补绑。
          */
         post: operations["replyInWorkbench"];
         delete?: never;
@@ -484,7 +484,7 @@ export interface paths {
         };
         /**
          * 订阅 Agent 运行 SSE 流（支持 afterSeq 回放）
-         * @description text/event-stream。每个事件格式：id=<seq>、event=<trace_type>、 data=<AgentTraceEvent JSON>。trace_type 包括 run_started、status、text_delta、 text、tool_call、tool_result、approval_required、approval_decided、error、run_finished。 连接断开后前端带 afterSeq=最后收到的 seq 重连；已结束的运行重放后关闭。
+         * @description text/event-stream。每个事件格式：id=<seq>、event=<trace_type>、 data=<AgentTraceEvent JSON>。trace_type 包括 run_started、status、text_delta、 text、tool_call、tool_result、approval_required、approval_decided、error、run_finished。 连接断开后前端带 afterSeq=最后连续处理的 seq 重连；已结束的运行重放后关闭。 事件卡仅取成功终态 payload.answerItems 选集，实时、重连与详情按当前权限裁剪。
          */
         get: operations["streamAgentRun"];
         put?: never;
@@ -573,7 +573,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 账号列表与统计（仅系统管理员） */
+        /**
+         * 账号列表与统计（仅系统管理员）
+         * @description 部门、角色、状态及关键词取交集后分页。total 为命中数，stats 和 departmentOptions 均不受筛选或分页影响。
+         */
         get: operations["listAdminUsers"];
         put?: never;
         post?: never;
@@ -1125,12 +1128,17 @@ export interface components {
             /** @description 当前用户对该任务的个人待办 */
             personalTodo?: components["schemas"]["PersonalTodo"] | (never | null);
         };
+        /** @description 可见关联消息，不保证为提问原话。来源元数据仅取可见事实，无法取得时省略。 */
         SourceMessageRef: {
             /** Format: int64 */
             id: number;
             code: string;
             /** Format: int64 */
             conversationId: number;
+            /** Format: date-time */
+            sentAt?: string;
+            conversationName?: string;
+            senderName?: string;
         };
         WorkbenchProgress: {
             summary: string;
@@ -1150,11 +1158,11 @@ export interface components {
             state?: string;
             /**
              * Format: date-time
-             * @description Iter 3 事件详情返回最近可见更新时间，与 EventOverview 一致
+             * @description 事件取最近可见更新时间，与 EventOverview 一致。独立问题无值则省略，不返回 null
              */
             updatedAt?: string;
             pendingTags: string[];
-            /** @description 进展、问题、答复、任务及证据引用的全部可见消息，按 id 去重，供编号展示与原文定位 */
+            /** @description 进展、问题、答复、任务及证据引用的全部可见消息，按 id 去重，供来源选择与原文定位 */
             sources: components["schemas"]["SourceMessageRef"][];
             progress: components["schemas"]["WorkbenchProgress"];
             nextStep: string;
@@ -1387,6 +1395,7 @@ export interface components {
             toolName: components["schemas"]["ToolName"];
             status: components["schemas"]["ToolCallStatus"];
             resultSummary: string;
+            /** @description 工具引用。成功结果可作为本轮候选，不直接决定事件卡集合 */
             refs?: components["schemas"]["ToolReference"][];
             coverage?: components["schemas"]["SummaryCoverage"];
         };
@@ -1468,12 +1477,69 @@ export interface components {
             type: "error";
             payload: components["schemas"]["ErrorPayload"];
         };
+        AnswerSource: {
+            ref: components["schemas"]["ToolReference"];
+            /** @description 服务端从授权记录生成的纯文本，如会话、发言人及时间或事件标题。不可用作导航参数。 */
+            label: string;
+        };
+        AnswerItem: {
+            /** @description ToolReference 的 EVENT 子集，id 是当前可见事件主键。 */
+            event: {
+                /** @enum {string} */
+                type: "EVENT";
+                /** Format: int64 */
+                id: number;
+                code: string;
+            };
+            /** @description 支持本事件结论的可见来源，按 type 与 id 首次出现去重。仅依据事件事实时可引用该事件自身。 */
+            sources: components["schemas"]["AnswerSource"][];
+        };
         RunFinishedPayload: {
             /** @enum {string} */
             status: "SUCCEEDED" | "FAILED" | "CANCELLED" | "TIMEOUT";
             /** Format: int64 */
             messageId?: number;
             errorCode?: components["schemas"]["ErrorCode"];
+            /**
+             * @description 仅成功的结构化事件回答提供。按最终回答顺序、event.id 唯一。空数组表示经核验无选卡；缺省不得从工具引用推导卡片或断言无匹配。不可为 null。
+             * @example [
+             *       {
+             *         "event": {
+             *           "type": "EVENT",
+             *           "id": 3,
+             *           "code": "YS-1102"
+             *         },
+             *         "sources": [
+             *           {
+             *             "ref": {
+             *               "type": "MESSAGE",
+             *               "id": 803,
+             *               "code": "MA-803"
+             *             },
+             *             "label": "设备保障群 · 许澄 · 14:33"
+             *           }
+             *         ]
+             *       },
+             *       {
+             *         "event": {
+             *           "type": "EVENT",
+             *           "id": 6,
+             *           "code": "YS-1106"
+             *         },
+             *         "sources": [
+             *           {
+             *             "ref": {
+             *               "type": "EVENT",
+             *               "id": 6,
+             *               "code": "YS-1106"
+             *             },
+             *             "label": "夜班交接记录核对"
+             *           }
+             *         ]
+             *       }
+             *     ]
+             */
+            answerItems?: components["schemas"]["AnswerItem"][];
         };
         RunFinishedEvent: {
             /** Format: int64 */
@@ -1618,6 +1684,7 @@ export interface components {
             name: string;
             description?: string;
             promptTemplate: string;
+            /** @description 显式空白名单表示不允许调用任何工具；不得回退到通用工具集。 */
             allowedTools: components["schemas"]["ToolName"][];
             enabled: boolean;
         };
@@ -1699,6 +1766,12 @@ export interface components {
         };
         AdminUserList: {
             stats: components["schemas"]["AdminUserStats"];
+            /** @description 新服务端始终返回全部账号（含停用）所属部门，按 id 去重、升序。兼容旧服务端省略；缺省时禁用部门筛选。 */
+            departmentOptions?: {
+                /** Format: int64 */
+                id: number;
+                name: string;
+            }[];
             items: components["schemas"]["AdminUser"][];
             page: number;
             pageSize: number;
@@ -2838,6 +2911,8 @@ export interface operations {
             query?: {
                 /** @description 人员查姓名/部门/岗位/角色/账号，群聊和会话查名称/编号/最近可见消息摘要，工作台查事件编号/标题/进展/问题编号与文本/任务编号与文本/相关人姓名/可见消息编号与摘要，审计查动作/摘要/请求号/目标。 */
                 q?: components["parameters"]["q"];
+                /** @description 精确匹配账号所属部门；省略表示全部，合法但无匹配返回空页。 */
+                departmentId?: number;
                 role?: components["schemas"]["Role"];
                 status?: components["schemas"]["AccountStatus"];
                 page?: components["parameters"]["page"];
@@ -2860,6 +2935,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };

@@ -149,6 +149,15 @@
 
 ## 8. 前端编码约束
 
+### 8.1 全前端原型一致性（强制）
+
+1. 登录、业务、管理、错误页、弹层、表单、通用组件、响应式和所有用户可见变更均受约束。先读[图号索引](prototype-inventory.md)，任务逐项绑定已确认的图号、状态、需求、适配范围和 token。旧页面、截图、组件库默认样式、历史 Figma 和待复核图不能授权开发。
+2. 逐项还原布局、比例、宽度、间距、对齐、文字层级、颜色、边框、圆角、阴影、图标、文案、入口、数据顺序、状态和交互。不得自行增减按钮、标签、背景、箭头、分区、提示或操作步骤。公共样式改动列出所有受影响页面。
+3. 缺画面、缺状态、待复核或规则冲突时，停止受影响部分，向验收负责人提交 `[CR]`，附场景、图号、差异、需求及影响。验收协调补图，用户确认后单独更新底稿、索引、UI 和 token；批准基线合入再实施。不得先做近似版本再补审。
+4. 逻辑改动先补测试。按[视觉门禁](acceptance-gates.md#visual-gate)保留同尺寸证据及实页计算样式，验收负责人分别判定功能与视觉。拒绝用当前实现反向更新基准以消除差异。
+
+### 8.2 工程规则
+
 - **语言/结构**：Vue 3 `<script setup lang="ts">` + Composition API；`strict: true`；避免 `any`（确需时注释原因）；按 `frontend/README.md` 目录分层：`api/`、`sse/`、`stores/`、`router/`、`components/`、`features/`、`styles/`、`utils/`、`views/`。
 - **数据访问**：所有 REST 调用集中在 `src/api`（Axios 实例 + 拦截器）；SSE 封装集中在 `src/sse`（`fetch-event-source`，Authorization header、`afterSeq` 重连、事件分发）；组件/store 不直接散落 axios/fetch/EventSource；禁止 `localStorage` 存业务数据（仅可存 JWT/非敏感 UI 偏好，按安全约定）。
 - **状态**：Pinia stores 按 auth/chat/workbench/agent/admin 等域划分；服务端数据不长期复制到多个 store（避免不一致）；SSE 事件到达后通过 API 拉取/更新对应 store。
@@ -156,6 +165,7 @@
 - **设计系统**：颜色/字号/间距/圆角/阴影必须使用 `src/styles/tokens.css` 中的 CSS Variables（由 `docs/design-tokens.json` 落地），禁止硬编码设计色值/尺寸（除布局一次性值需经设计确认）；Element Plus 仅作为基础控件并按 token 覆盖主题；业务组件优先按 `docs/ui-design.md` §5 实现；新增/修改 token 先更新 `design-tokens.json` 与 `ui-design.md`。
 - **页面与状态**：P0 页面必须实现 `ui-design.md` §4 的空/加载/错误/只读/无权限状态与文案；禁止出现“模拟/本地规则/时点/工单/演示”等原型词；所有 P0 页面需在 1440 基准与 ≥1024 适配；P1 页面仅占位，不提前实现大范围看板/回顾。
 - **安全渲染**：禁止未清洗 `v-html`；Agent Markdown 经 `DOMPurify` 白名单清洗后渲染；用户输入/消息内容按文本插值；外部链接安全属性；不在前端打印/存储 API Key。
+- **回答与答复**：事件卡仅消费[最终选集](api-design.md#answer-items)，禁止从工具候选、正文、历史缓存自动补卡。事件详情只在问题下答复；筛选与编辑对象分离。不得全局取消焦点，复合编辑器只在外层提供焦点反馈。
 - **Agent/SSE 交互**：显式选择的对象 以结构化 `contextRefs` 随 run 请求发送，同时展示 chip；执行过程时间线按事件渲染；写入 Tool 确认卡只在 `approval_required` 展示，确认/取消走 REST；运行中禁用输入/审批等待状态按 `ui-design.md` §4 AG-05/AG-06 实现；断线重连带 `afterSeq`；不展示私有推理。
 - **禁止**：复制 `prototype/` HTML/CSS/JS；引入未批准依赖（Element Plus/Pinia/Axios/markdown-it/DOMPurify/fetch-event-source/测试库以外需先评审）；在前端写业务规则/权限判断/状态机；自行修改契约字段名。
 - **前端工具链**：M0 需补齐 ESLint（`eslint-plugin-vue`、`@typescript-eslint`）与脚本 `lint`；当前 `package.json` 的 `typecheck`/`build`/`test:unit` 必须持续通过；Playwright E2E 在 M0/M4 配置（见验收门禁）。
@@ -212,7 +222,7 @@
 2. **需求追踪**：每个 PR/提交说明必须写关联 `FR-*/BR-*/UC-*`；新增/调整行为先更新需求文档并评审；不允许“代码先做、文档后补”的无记录变体。
 3. **文档同步时机**：接口变更→OpenAPI+api-design；表结构→database-design + 迁移 + 样例说明；UI 规范/token→ui-design/design-tokens；模块/技术选型→domain/technical；每次同步在 PR 中列出。
 4. **假设与未决项**：未决事项记录在对应文档的待评审表（domain D-*、ui A-*、技术 TD-*、API-*、DB-*）；采用默认假设时在实现/PR 中注明，确认后先更新文档。
-5. **视觉参考**：双栏改版仅参照[静态稿](../prototype/双栏界面静态稿.html)，按[索引](prototype-inventory.md)区分阶段。禁止回查旧原型作为实现依据，禁止引入静态稿依赖。
+5. **视觉参考**：全前端仅参照[静态稿](../prototype/双栏界面静态稿.html)，按[索引](prototype-inventory.md)区分阶段和确认状态。禁止回查旧原型作为实现依据，禁止引入静态稿依赖。
 6. **文档格式**：中文 UTF-8；表格/结构化列表；链接使用仓库相对路径；避免过时截图/命令；新增文件同步更新 `AGENTS.md` 目录树与进度。
 
 ---
@@ -234,5 +244,5 @@
 ## 14. 例外与变更流程
 
 1. 任何违反本约束的临时例外必须在 PR 中说明：原因、影响范围、替代风险控制、负责人、截止时间；经模块 owner + 验收角色同意并记录到对应文档/验收记录。
-2. **安全/权限/审计/密钥/数据隔离相关约束不允许豁免**；如确有业务需要，先修订需求/技术方案并评审后实施。
-3. 约束文档自身的变更：由验收角色或模块 owner 提 PR，按相同 CI 门禁合并；变更后同步更新 `AGENTS.md` 中进度/约束摘要与 `acceptance-gates.md`（如影响门禁）。
+2. **安全、权限、审计、密钥、数据隔离、迁移安全和原型一致性门禁不允许豁免**；如确有业务需要，先修订需求、原型或技术方案并评审后实施。
+3. 约束文档自身的变更：由验收角色或模块 owner 提 PR，按相同 CI 门禁合并；长期约束同步 `AGENTS.md`，进度和门禁记录在 `acceptance-gates.md`。

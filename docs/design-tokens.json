@@ -1,15 +1,15 @@
 {
   "$meta": {
     "name": "Astra Design Tokens",
-    "version": "1.1.0",
-    "status": "iter-3-approved",
-    "date": "2027-01-01",
+    "version": "1.3.0",
+    "status": "issue-69-design",
+    "date": "2027-01-03",
     "basis": "P0 设计基线；双栏改版视觉参考见 docs/prototype-inventory.md",
     "companion": "docs/ui-design.md",
     "units": "px",
     "rules": [
       "所有颜色、字体、间距、圆角、阴影优先引用本文件 token，不在页面中写裸值",
-      "source=prototype 仅记录历史来源，不从双栏静态稿提取取值；source=new 为正式版新增并需评审",
+      "workspace 为按双栏稿实测校对的专用值；新增或调整的状态须复核后使用，禁止导入静态稿",
       "业务状态到标签 tone 的映射见 statusMap，前端不得自行发明状态色"
     ]
   },
@@ -341,9 +341,30 @@
   },
 
   "workspace": {
-    "agentWidth": "42%",
-    "businessWidth": "58%",
-    "note": "默认及恢复比例。双栏起点使用 breakpoint.compact；更窄切换单栏。"
+    "agentWidth": "41.527778%",
+    "businessWidth": "58.472222%",
+    "agentHeader": "64px",
+    "agentHeaderInset": "25px",
+    "detailTitle": { "size": "28px", "weight": 700, "line": 1.4 },
+    "answer": { "size": "16px", "weight": 400, "line": 1.75 },
+    "text": "#202832",
+    "button": { "base": "#205EBE", "hover": "#174EA6", "active": "#0F3579", "radius": "9px", "size": "15px", "padding": "8px 17px", "replyPadding": "6px 12px", "configHeight": "40px" },
+    "adminInput": { "height": "42px", "radius": "8px", "size": "14px", "inset": "13px" },
+    "chevron": "16px",
+    "touchMin": "40px",
+    "processMax": "224px",
+    "processNarrowMax": "160px",
+    "answerMaxWidth": "828px",
+    "answerGutter": "22px",
+    "answerGutterNarrow": "14px",
+    "answerCompactMax": "640px",
+    "askMaxWidth": "560px",
+    "surface": "#FCFCFD",
+    "composerRadius": "22px",
+    "replyRadius": "10px",
+    "editorFocus": "#185AC2",
+    "editorRing": "0 0 0 2px rgba(24, 90, 194, 0.094)",
+    "note": "双栏起点 breakpoint.compact；图 12 全宽共用阅读列，≤answerCompactMax 缩减留白。图 13 焦点仅在外层容器。"
   },
   "breakpoint": {
     "mobile": 520,
@@ -436,9 +457,10 @@
     "replyDraftMaxLength": 2000,
     "quoteEvidenceMax": 5,
     "personalTodoTextMaxLength": 80,
-    "skillNameMaxLength": 20,
-    "skillDescriptionMaxLength": 100,
-    "skillPromptMaxLength": 4000,
+    "skillNameMinLength": 1,
+    "skillNameMaxLength": 80,
+    "skillDescriptionMaxLength": 500,
+    "skillPromptMaxLength": 10000,
     "approvalTtlSeconds": 600,
     "modelDefaults": {
       "temperature": { "min": 0, "max": 2, "step": 0.1, "default": 0.3 },
@@ -446,6 +468,7 @@
       "timeoutSeconds": { "min": 1, "max": 600, "default": 55 }
     },
     "tools": [
+      { "name": "query_workbench", "label": "工作台查询", "mode": "read" },
       { "name": "analyze_event", "label": "事件分析", "mode": "read" },
       { "name": "summarize_conversation", "label": "会话摘要", "mode": "read" },
       { "name": "draft_reply", "label": "回复草拟", "mode": "read" },

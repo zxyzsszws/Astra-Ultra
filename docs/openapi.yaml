@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: Astra API
-  version: 0.3.0
+  version: 0.4.1
   description: >
-    Astra Iter 3 P0 目标契约。实现状态见验收门禁；新增接口须在对应服务交付后启用。
+    Astra Iter 3 P0 与 #69 目标契约。实现状态见验收门禁；先升级 SSE 和历史读取端，再启用新字段。
     约定：除登录外的接口均需 Bearer JWT；同步接口统一响应包裹为
     { code, message, data, requestId }，失败使用 HTTP 状态码 + 业务错误码；
     SSE 接口返回 text/event-stream（事件格式见 docs/api-design.md）。
@@ -541,7 +541,7 @@ paths:
       operationId: replyInWorkbench
       tags: [Workbench]
       summary: 工作台回复（真实发送消息；绑定问题即置为已回复；幂等）
-      description: 重复提交返回已有消息和实际绑定的问题。相同消息去重命中但问题或其他参数不一致时返回 409，禁止补绑。
+      description: 详情就地答复必须带当前问题 questionId；省略仅保留旧调用兼容。重复提交返回已有消息和实际绑定的问题。相同消息去重命中但问题或其他参数不一致时返回 409，禁止补绑。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -783,7 +783,8 @@ paths:
         text/event-stream。每个事件格式：id=<seq>、event=<trace_type>、
         data=<AgentTraceEvent JSON>。trace_type 包括 run_started、status、text_delta、
         text、tool_call、tool_result、approval_required、approval_decided、error、run_finished。
-        连接断开后前端带 afterSeq=最后收到的 seq 重连；已结束的运行重放后关闭。
+        连接断开后前端带 afterSeq=最后连续处理的 seq 重连；已结束的运行重放后关闭。
+        事件卡仅取成功终态 payload.answerItems 选集，实时、重连与详情按当前权限裁剪。
       parameters:
         - $ref: '#/components/parameters/runId'
         - name: afterSeq
@@ -908,8 +909,13 @@ paths:
       operationId: listAdminUsers
       tags: [Admin]
       summary: 账号列表与统计（仅系统管理员）
+      description: 部门、角色、状态及关键词取交集后分页。total 为命中数，stats 和 departmentOptions 均不受筛选或分页影响。
       parameters:
         - $ref: '#/components/parameters/q'
+        - name: departmentId
+          in: query
+          description: 精确匹配账号所属部门；省略表示全部，合法但无匹配返回空页。
+          schema: {type: integer, format: int64, minimum: 1}
         - name: role
           in: query
           schema: {$ref: '#/components/schemas/Role'}
@@ -930,6 +936,7 @@ paths:
                     required: [data]
                     properties:
                       data: {$ref: '#/components/schemas/AdminUserList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
   /api/admin/users/{userId}/status:
@@ -1762,11 +1769,15 @@ components:
         personalTodo: {anyOf: [{$ref: '#/components/schemas/PersonalTodo'}, {type: object, nullable: true, enum: [null]}], description: 当前用户对该任务的个人待办}
     SourceMessageRef:
       type: object
+      description: 可见关联消息，不保证为提问原话。来源元数据仅取可见事实，无法取得时省略。
       required: [id, code, conversationId]
       properties:
         id: {type: integer, format: int64}
         code: {type: string}
         conversationId: {type: integer, format: int64}
+        sentAt: {type: string, format: date-time}
+        conversationName: {type: string, minLength: 1}
+        senderName: {type: string, minLength: 1}
     WorkbenchProgress:
       type: object
       required: [summary, evidenceTime, messageIds]
@@ -1787,12 +1798,12 @@ components:
         code: {type: string}
         title: {type: string}
         state: {type: string}
-        updatedAt: {type: string, format: date-time, description: Iter 3 事件详情返回最近可见更新时间，与 EventOverview 一致}
+        updatedAt: {type: string, format: date-time, description: 事件取最近可见更新时间，与 EventOverview 一致。独立问题无值则省略，不返回 null}
         pendingTags:
           type: array
           items: {type: string}
         sources:
-          description: 进展、问题、答复、任务及证据引用的全部可见消息，按 id 去重，供编号展示与原文定位
+          description: 进展、问题、答复、任务及证据引用的全部可见消息，按 id 去重，供来源选择与原文定位
           type: array
           items: {$ref: '#/components/schemas/SourceMessageRef'}
         progress: {$ref: '#/components/schemas/WorkbenchProgress'}
@@ -2053,7 +2064,7 @@ components:
         toolName: {$ref: '#/components/schemas/ToolName'}
         status: {$ref: '#/components/schemas/ToolCallStatus'}
         resultSummary: {type: string}
-        refs: {type: array, items: {$ref: '#/components/schemas/ToolReference'}}
+        refs: {type: array, description: 工具引用。成功结果可作为本轮候选，不直接决定事件卡集合, items: {$ref: '#/components/schemas/ToolReference'}}
         coverage: {$ref: '#/components/schemas/SummaryCoverage'}
     SummaryCoverage:
       type: object
@@ -2134,14 +2145,64 @@ components:
         createdAt: {type: string, format: date-time}
         type: {type: string, enum: [error]}
         payload: {$ref: '#/components/schemas/ErrorPayload'}
+    AnswerSource:
+      type: object
+      additionalProperties: false
+      required: [ref, label]
+      properties:
+        ref: {$ref: '#/components/schemas/ToolReference'}
+        label:
+          type: string
+          minLength: 1
+          description: 服务端从授权记录生成的纯文本，如会话、发言人及时间或事件标题。不可用作导航参数。
+    AnswerItem:
+      type: object
+      additionalProperties: false
+      required: [event, sources]
+      properties:
+        event:
+          type: object
+          description: ToolReference 的 EVENT 子集，id 是当前可见事件主键。
+          additionalProperties: false
+          required: [type, id, code]
+          properties:
+            type: {type: string, enum: [EVENT]}
+            id: {type: integer, format: int64, minimum: 1}
+            code: {type: string, minLength: 1}
+        sources:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: 支持本事件结论的可见来源，按 type 与 id 首次出现去重。仅依据事件事实时可引用该事件自身。
+          items: {$ref: '#/components/schemas/AnswerSource'}
     RunFinishedPayload:
       type: object
       additionalProperties: false
       required: [status]
+      not:
+        type: object
+        required: [answerItems]
+        properties:
+          status: {type: string, enum: [FAILED, CANCELLED, TIMEOUT]}
+          answerItems: {}
       properties:
         status: {type: string, enum: [SUCCEEDED, FAILED, CANCELLED, TIMEOUT]}
         messageId: {type: integer, format: int64}
         errorCode: {$ref: '#/components/schemas/ErrorCode'}
+        answerItems:
+          type: array
+          uniqueItems: true
+          description: 仅成功的结构化事件回答提供。按最终回答顺序、event.id 唯一。空数组表示经核验无选卡；缺省不得从工具引用推导卡片或断言无匹配。不可为 null。
+          items: {$ref: '#/components/schemas/AnswerItem'}
+          example:
+            - event: {type: EVENT, id: 3, code: YS-1102}
+              sources:
+                - ref: {type: MESSAGE, id: 803, code: MA-803}
+                  label: 设备保障群 · 许澄 · 14:33
+            - event: {type: EVENT, id: 6, code: YS-1106}
+              sources:
+                - ref: {type: EVENT, id: 6, code: YS-1106}
+                  label: 夜班交接记录核对
     RunFinishedEvent:
       type: object
       additionalProperties: false
@@ -2328,6 +2389,7 @@ components:
         promptTemplate: {type: string, minLength: 1, maxLength: 10000}
         allowedTools:
           type: array
+          description: 显式空白名单表示不允许调用任何工具；不得回退到通用工具集。
           minItems: 0
           uniqueItems: true
           items: {$ref: '#/components/schemas/ToolName'}
@@ -2397,6 +2459,16 @@ components:
       required: [stats, items, page, pageSize, total]
       properties:
         stats: {$ref: '#/components/schemas/AdminUserStats'}
+        departmentOptions:
+          type: array
+          description: 新服务端始终返回全部账号（含停用）所属部门，按 id 去重、升序。兼容旧服务端省略；缺省时禁用部门筛选。
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id: {type: integer, format: int64, minimum: 1}
+              name: {type: string, minLength: 1}
         items:
           type: array
           items: {$ref: '#/components/schemas/AdminUser'}
