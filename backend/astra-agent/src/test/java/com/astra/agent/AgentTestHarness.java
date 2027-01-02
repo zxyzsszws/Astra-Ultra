@@ -152,13 +152,13 @@ public final class AgentTestHarness {
     modelConfigs.save(new ModelConfig(0, "https://api.example.test/v1", "stub-model",
         cipher.encrypt(API_KEY), 0.3, 2048, 55, USER_ADMIN, now, now));
     this.registry = new ToolRegistry(List.of(
-        new com.astra.agent.tool.QueryWorkbenchTool(workbench),
+        new com.astra.agent.tool.QueryWorkbenchTool(workbench, properties),
         new AnalyzeEventTool(workbench),
         new SummarizeConversationTool(core, core, clock, llm, modelConfigService, json, properties),
         new DraftReplyTool(workbench, core, core),
         new CreateQuestionTool(workbench, workbench, core, core),
         new CreateTaskTool(workbench, workbench, core, core)));
-    this.promptBuilder = new PromptBuilder(workbench, core, core, json);
+    this.promptBuilder = new PromptBuilder(workbench, core, core, core, json);
     this.skillService = new SkillAdminService(skills, core, core, clock);
     this.runtime = new AgentRuntime(runs, sessions, messages, toolCalls, approvals, skills, traces,
         promptBuilder, registry, llm, modelConfigService, core, core, properties, locks,
@@ -169,7 +169,7 @@ public final class AgentTestHarness {
         approvedToolExecutor, core, runtime, locks, transactions, properties, clock);
     this.chatService = new AgentChatService(sessions, messages, runs, traceEvents, toolCalls,
         approvals, promptBuilder, registry, skillService, runtime, traces, core, locks,
-        transactions, clock);
+        transactions, clock, core);
     this.sseService = new AgentSseService(eventBus, traces, runs, json, 15000L);
     this.controller = new AgentController(core, chatService, approvalService, sseService);
     this.adminController = new AgentAdminController(core, skillService, modelConfigService);
@@ -529,9 +529,17 @@ public final class AgentTestHarness {
 
     public final List<List<Long>> overviewBatches = new ArrayList<>();
     public int analyses;
+    public Long eventTotal;
 
     @Override
     public Page queryWorkbench(CurrentUser actor, Criteria criteria) {
+      if ("EVENT".equals(criteria.type()) && eventTotal != null) {
+        var items = events.values().stream().skip((long) (criteria.page() - 1) * criteria.pageSize())
+            .limit(criteria.pageSize()).map(e -> new Fact("EVENT", e.id(), e.code(), null,
+                e.title(), "跟进中")).toList();
+        return new Page(items, criteria.page(), criteria.pageSize(), eventTotal,
+            new Counts(events.size(), 0, events.size(), 2));
+      }
       var event = events.get(EVENT_ID);
       var task = event.tasks().get(0);
       var fact = new Fact("TASK", task.id(), task.code(), event.id(), task.text(), task.status());

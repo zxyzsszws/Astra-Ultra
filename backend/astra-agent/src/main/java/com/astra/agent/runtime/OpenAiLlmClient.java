@@ -215,7 +215,9 @@ public class OpenAiLlmClient implements LlmClient {
         if (hasData) {
           parseData(data.toString());
         } else {
-          finishIfNeeded();
+          // EOF alone is not an upstream finish marker. A truncated selection can still parse.
+          events.addLast(new LlmStreamEvent.Failed("LLM_UPSTREAM_ERROR", "模型响应连接中断", true));
+          done = true;
         }
       } catch (IOException ex) {
         events.addLast(new LlmStreamEvent.Failed("LLM_UPSTREAM_ERROR", "模型响应连接中断", true));

@@ -259,6 +259,59 @@ class ProductionApprovalMysqlTest {
   }
 
   @Test
+  void answerSelectionCommitsWithMessageBeforePublishingAndRechecksStoredLinks() {
+    runner().withPropertyValues("astra.agent.answer-items-enabled=true").run(context -> {
+      Fixture f = new Fixture(context);
+      var actor = f.actor(USER_MAIN);
+      var session = f.chatService.createSession(actor, "核对进展", List.of(), "session");
+      var mapper = context.getBean(ObjectMapper.class);
+      var published = new ArrayList<Integer>();
+      f.llm.enqueueToolCall("query", "query_workbench", "{\"type\":\"EVENT\",\"filter\":\"all\"}");
+      f.llm.enqueueText("{\"items\":[{\"eventRef\":\"e1\",\"sources\":[\"m1\",\"m1\"]}]}");
+      f.llm.enqueueText("现场已接续，", "下一步请监控侧验证。");
+      f.llm.onRequest = request -> {
+        if (f.llm.requestCount() != 2) return;
+        long id = f.chatService.active(actor).id();
+        context.getBean(AgentEventBus.class).subscribe(id, frame -> {
+          if (frame.type() != com.astra.agent.run.AgentTraceType.RUN_FINISHED) return;
+          var other = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+              jdbcUrl, username, password));
+          published.add(other.queryForObject("""
+              SELECT COUNT(*) FROM agent_trace_event t JOIN agent_run r ON r.id=t.run_id
+              JOIN agent_message m ON m.id=r.output_message_id
+              WHERE t.run_id=? AND t.trace_type='run_finished' AND r.run_status='SUCCEEDED'
+                AND t.payload->>'$.answerItems[0].sources[0].ref.id'='803'
+              """, Integer.class, id));
+        });
+      };
+      long id = f.chatService.createRun(actor, session.id(), "专线进展如何？", null, null, "query").runId();
+      assertThat(f.runStatus(id)).isEqualTo("SUCCEEDED");
+      assertThat(published).containsExactly(1);
+      assertThat(f.llm.requests.subList(1, 3)).allMatch(r -> r.tools().isEmpty());
+      var history = f.chatService.getRunDetail(actor, id).traceEvents();
+      history.forEach(event -> TraceSchemaAssert.assertValid(event, mapper));
+      var last = history.get(history.size() - 1);
+      var items = mapper.valueToTree(last.payload()).path("answerItems");
+      assertThat(items.at("/0/event/code").asText()).isEqualTo("YS-1102");
+      assertThat(items.at("/0/sources").size()).isOne();
+      assertThat(items.at("/0/sources/0/label").asText()).contains("传输维护协同群", "黄博");
+      assertThat(f.chatService.visibleFrames(actor, id, context.getBean(AgentTraceService.class)
+          .replay(id, last.seq() - 1))).containsExactly(last);
+      assertThat(history.toString()).doesNotContain("eventRef", "内部消息");
+      // Same user can still read both the event and the original message, but the link was removed.
+      f.jdbc.update("UPDATE wb_event_evidence SET message_id=804 WHERE event_id=2");
+      var revoked = f.chatService.getRunDetail(actor, id).traceEvents();
+      assertThat(revoked).extracting(e -> e.seq()).containsExactlyElementsOf(
+          history.stream().map(e -> e.seq()).toList());
+      assertThat(revoked.toString()).contains("不可访问").doesNotContain(
+          "answerItems", "现场已接续", "传输维护协同群", "黄博");
+      f.setUserStatus(USER_MAIN, "DISABLED");
+      assertThatThrownBy(() -> f.chatService.getRunDetail(actor, id)).isInstanceOf(BusinessException.class);
+      assertThat(f.llm.requestCount()).isEqualTo(3);
+    });
+  }
+
+  @Test
   void realWorkbenchFiltersPagesClipsParentsAndRevokesHistory() {
     runner().run(context -> {
       Fixture f = new Fixture(context);

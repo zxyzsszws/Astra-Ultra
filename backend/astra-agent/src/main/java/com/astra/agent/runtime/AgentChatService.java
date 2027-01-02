@@ -31,6 +31,7 @@ import com.astra.common.security.CurrentUser;
 import com.astra.core.api.AuditAction;
 import com.astra.core.api.AuditService;
 import com.astra.core.api.AuditTarget;
+import com.astra.core.api.CurrentUserProvider;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -63,6 +64,7 @@ public class AgentChatService {
   private final AgentLocks locks;
   private final AgentTransactions transactions;
   private final Clock clock;
+  private final CurrentUserProvider users;
 
   public AgentChatService(AgentSessionRepository sessions, AgentMessageRepository messages,
                           AgentRunRepository runs, AgentTraceEventRepository traceEvents,
@@ -71,7 +73,8 @@ public class AgentChatService {
                           com.astra.agent.tool.ToolRegistry toolRegistry,
                           SkillAdminService skillAdminService,
                           AgentRuntime runtime, AgentTraceService traces, AuditService audit,
-                          AgentLocks locks, AgentTransactions transactions, Clock clock) {
+                          AgentLocks locks, AgentTransactions transactions, Clock clock, CurrentUserProvider users) {
+    this.users = users;
     this.sessions = sessions;
     this.messages = messages;
     this.runs = runs;
@@ -158,6 +161,7 @@ public class AgentChatService {
   public AgentViews.SessionDetail getSessionDetail(CurrentUser actor, long sessionId,
                                                    Long beforeMessageId) {
     AgentAccess.requireBusiness(actor);
+    actor = AgentAccess.requireBusiness(users.requireActive(actor.userId()));
     if (beforeMessageId != null && beforeMessageId < 1) {
       throw new BusinessException(ErrorCode.VALIDATION_ERROR, "beforeMessageId 必须为正整数");
     }
@@ -222,8 +226,11 @@ public class AgentChatService {
 
   private boolean visible(CurrentUser actor, List<AgentContextRef> refs, Long runId) {
     try {
-      if (runId != null) requireOwnedRun(actor, runId);
-      else validateContext(actor, refs);
+      if (runId != null) {
+        var run = owned(actor, runId);
+        return !promptBuilder.project(actor, run, toolCalls.findByRunId(runId), traces.tail(runId)).redact();
+      }
+      validateContext(actor, refs);
       return true;
     } catch (BusinessException denied) {
       return false;
@@ -317,22 +324,43 @@ public class AgentChatService {
     return new AgentViews.RunCreated(created.run().id(), created.message().id(), sessionId);
   }
 
-  public AgentRun requireOwnedRun(CurrentUser actor, long runId) {
+  private AgentRun owned(CurrentUser actor, long runId) {
     AgentAccess.requireBusiness(actor);
     AgentRun run = runs.findById(runId)
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Agent 运行不存在"));
     if (run.userId() != actor.userId()) {
       throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问该 Agent 运行");
     }
-    promptBuilder.references(actor, run.contextRefs(), toolCalls.findByRunId(run.id()));
     return run;
   }
 
+  public AgentRun requireOwnedRun(CurrentUser actor, long runId) {
+    var run = owned(actor, runId);
+    promptBuilder.project(AgentAccess.requireBusiness(users.requireActive(actor.userId())), run,
+        toolCalls.findByRunId(runId), run.status().terminal() ? traces.tail(runId) : List.of());
+    return run;
+  }
+
+  public List<AgentTraceEvent> visibleFrames(CurrentUser actor, long runId, List<AgentTraceEvent> frames) {
+    var run = owned(actor, runId);
+    var fresh = AgentAccess.requireBusiness(users.requireActive(actor.userId()));
+    var snapshot = run.status().terminal() && (frames.isEmpty()
+        || frames.get(frames.size() - 1).type() != AgentTraceType.RUN_FINISHED) ? traces.tail(runId) : frames;
+    var calls = toolCalls.findByRunId(runId);
+    var projection = !run.status().terminal() && !runtime.answerAccessible(run, fresh, calls)
+        ? new AnswerProjection(true, null) : promptBuilder.project(fresh, run, calls, snapshot);
+    return frames.stream().map(projection::apply).toList();
+  }
+
   public AgentViews.RunDetail getRunDetail(CurrentUser actor, long runId) {
-    AgentRun run = requireOwnedRun(actor, runId);
+    AgentRun run = owned(actor, runId);
+    var fresh = AgentAccess.requireBusiness(users.requireActive(actor.userId()));
     List<AgentTraceEvent> events = traceEvents.findByRunId(runId);
+    var records = toolCalls.findByRunId(runId);
+    var projection = !run.status().terminal() && !runtime.answerAccessible(run, fresh, records)
+        ? new AnswerProjection(true, null) : promptBuilder.project(fresh, run, records, events);
     List<AgentViews.ToolCall> calls = new ArrayList<>();
-    for (ToolCall call : toolCalls.findByRunId(runId)) {
+    for (ToolCall call : records) {
       ToolApproval approval = approvals.findByToolCallId(call.id()).orElse(null);
       String argumentsSummary = "";
       try {
@@ -346,13 +374,14 @@ public class AgentChatService {
         argumentsSummary = "";
       }
       calls.add(new AgentViews.ToolCall(call.id(), call.toolName(), call.status(),
-          call.readOnly(), argumentsSummary, call.resultSummary(),
+          call.readOnly(), projection.redact() ? "" : argumentsSummary,
+          projection.redact() ? AnswerProjection.HIDDEN : call.resultSummary(),
           approval == null ? null : approval.id(),
           approval == null ? null : approval.expiresAt(),
           call.startedAt(), call.endedAt(), com.astra.agent.tool.WriteArguments.changed(
               call.arguments(), approval == null ? null : approval.approvedArguments())));
     }
-    return new AgentViews.RunDetail(toSummary(run), events, calls);
+    return new AgentViews.RunDetail(toSummary(run), events.stream().map(projection::apply).toList(), calls);
   }
 
   public AgentViews.RunSummary cancelRun(CurrentUser actor, long runId, String requestId) {

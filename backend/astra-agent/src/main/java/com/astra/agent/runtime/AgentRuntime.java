@@ -89,6 +89,7 @@ public class AgentRuntime implements RunResumeTrigger {
   private final Executor executor;
   private final Set<Long> cancelledRuns = ConcurrentHashMap.newKeySet();
   private final Map<Long, LlmClient.LlmStream> streams = new ConcurrentHashMap<>();
+  private final Map<Long, List<AnswerFacts.Item>> answering = new ConcurrentHashMap<>();
   private final Set<Long> longRuns = ConcurrentHashMap.newKeySet();
   private final Map<Long, Long> startedMillis = new ConcurrentHashMap<>();
   private final Map<Long, Long> pausedUsedNanos = new ConcurrentHashMap<>();
@@ -237,6 +238,8 @@ public class AgentRuntime implements RunResumeTrigger {
     long sliceStart = System.nanoTime();
     startedMillis.put(runId, clock.millis());
     ToolFailureStreak failures = new ToolFailureStreak();
+    AnswerSelection selection = null;
+    AnswerSelection.Result answer = null;
     boolean waitForApproval = false;
     try {
       while (true) {
@@ -288,8 +291,27 @@ public class AgentRuntime implements RunResumeTrigger {
           return;
         }
 
-        promptBuilder.references(actor, run.contextRefs(), toolCalls.findByRunId(run.id()));
-        List<LlmMessage> llmMessages = buildMessages(run, actor, skill);
+        var priorCalls = toolCalls.findByRunId(run.id());
+        if (selection == null) {
+          promptBuilder.references(actor, run.contextRefs(), priorCalls);
+          if (properties.isAnswerItemsEnabled() && !priorCalls.isEmpty()) {
+            String question = messages.findById(run.inputMessageId()).orElseThrow().content();
+            if (AnswerSelection.applicable(priorCalls, question)) {
+              var scope = promptBuilder.answers.scope(priorCalls);
+              if (!scope.links().isEmpty() || priorCalls.stream().anyMatch(c ->
+                  c.toolName() == ToolName.QUERY_WORKBENCH && "EVENT".equals(c.arguments().get("type")))) {
+                selection = new AnswerSelection(json, promptBuilder.answers, scope, actor, question, clock, skill);
+              }
+            }
+          }
+        }
+        Phase phase = selection == null ? Phase.NORMAL : answer == null ? Phase.SELECT : Phase.ANSWER;
+        if (phase == Phase.ANSWER && !answerAccessible(run, actor, priorCalls)) throw AnswerSelection.invalid();
+        List<LlmMessage> llmMessages = switch (phase) {
+          case NORMAL -> buildMessages(run, actor, skill);
+          case SELECT -> selection.messages();
+          case ANSWER -> answer.messages();
+        };
         int step = run.stepCount() + 1;
         AgentRun withStep = run.withStepCount(step, OffsetDateTime.now(clock));
         if (!runs.updateIfStatus(withStep, AgentRunStatus.RUNNING)) {
@@ -299,7 +321,9 @@ public class AgentRuntime implements RunResumeTrigger {
 
         StepResult stepResult;
         try {
-          stepResult = invokeModel(runId, config, llmMessages, allowedTools, sliceStart);
+          stepResult = phase == Phase.NORMAL
+              ? invokeModel(runId, config, llmMessages, allowedTools, sliceStart)
+              : invokeOnce(runId, config, llmMessages, List.of(), sliceStart, phase);
         } catch (BusinessException ex) {
           failRun(run, ex.code(), ex.getMessage(), false, "", List.of(), sliceStart);
           return;
@@ -315,13 +339,27 @@ public class AgentRuntime implements RunResumeTrigger {
           LlmStreamEvent.Failed failure = stepResult.failure();
           ErrorCode code = parseErrorCode(failure.code());
           failRun(run, code, "模型服务暂时不可用",
-              failure.retryable(), stepResult.text(), List.of(), sliceStart);
+              failure.retryable(), phase == Phase.NORMAL ? stepResult.text() : "", List.of(), sliceStart);
           return;
+        }
+        if (phase == Phase.SELECT) {
+          var fresh = AgentAccess.requireBusiness(currentUsers.requireActive(run.userId()));
+          answer = selection.verify(fresh, stepResult.text());
+          answering.put(runId, answer.items());
+          if (!answer.notice().isEmpty()) {
+            appendWhileRunning(runId, AgentTraceType.STATUS, payload("status", "thinking", "message", answer.notice()));
+            if (answer.items().isEmpty()) {
+              finalizeSuccess(run, answer.notice(), requestId, sliceStart, null);
+              return;
+            }
+            appendWhileRunning(runId, AgentTraceType.TEXT_DELTA, payload("delta", answer.notice()));
+          }
+          continue;
         }
         List<LlmToolCall> calls = stepResult.toolCalls();
         if (calls.isEmpty()) {
-          promptBuilder.references(actor, run.contextRefs(), toolCalls.findByRunId(run.id()));
-          finalizeSuccess(run, actor, stepResult.text(), requestId, sliceStart);
+          String text = answer == null ? stepResult.text() : answer.notice() + stepResult.text();
+          finalizeSuccess(run, text, requestId, sliceStart, answer == null ? null : answer.items());
           return;
         }
 
@@ -369,6 +407,7 @@ public class AgentRuntime implements RunResumeTrigger {
             sliceStart);
       }
     } finally {
+      answering.remove(runId);
       if (!waitForApproval && startedMillis.containsKey(runId)
           && runs.findById(runId).filter(r -> r.status().active()).isEmpty()) {
         cleanupBudget(runId);
@@ -381,7 +420,7 @@ public class AgentRuntime implements RunResumeTrigger {
                                  long sliceStart) {
     List<LlmToolDefinition> tools = registry.llmDefinitions(allowedTools);
     for (int attempt = 0; attempt < 2; attempt++) {
-      StepResult result = invokeOnce(runId, config, baseMessages, tools, sliceStart);
+      StepResult result = invokeOnce(runId, config, baseMessages, tools, sliceStart, Phase.NORMAL);
       if (result.failure() == null || !result.failure().retryable() || result.producedAny()
           || result.cancelled()) {
         return result;
@@ -392,9 +431,26 @@ public class AgentRuntime implements RunResumeTrigger {
         true));
   }
 
+  private enum Phase { NORMAL, SELECT, ANSWER }
+
+  boolean answerAccessible(AgentRun run, CurrentUser actor, List<ToolCall> calls) {
+    var items = answering.get(run.id());
+    return items == null || !promptBuilder.answers.recheck(actor, promptBuilder.answers.scope(calls), items)
+        .lostAccess();
+  }
+
+  private void emitSentence(long runId, String sentence) {
+    AnswerSelection.checkText(sentence);
+    var run = runs.findById(runId).orElseThrow();
+    if (run.status() != AgentRunStatus.RUNNING) return;
+    var actor = AgentAccess.requireBusiness(currentUsers.requireActive(run.userId()));
+    if (!answerAccessible(run, actor, toolCalls.findByRunId(runId))) throw AnswerSelection.invalid();
+    appendWhileRunning(runId, AgentTraceType.TEXT_DELTA, payload("delta", sentence));
+  }
+
   private StepResult invokeOnce(long runId, RuntimeModelConfig config,
-                                List<LlmMessage> baseMessages, List<LlmToolDefinition> tools,
-                                long sliceStart) {
+                                 List<LlmMessage> baseMessages, List<LlmToolDefinition> tools,
+                                 long sliceStart, Phase phase) {
     long remaining = remainingNanos(runId, sliceStart);
     if (remaining <= 0) return StepResult.failed(
         new LlmStreamEvent.Failed("TIMEOUT", "运行超时", false));
@@ -407,6 +463,8 @@ public class AgentRuntime implements RunResumeTrigger {
     boolean producedAny = false;
     LlmStreamEvent.Failed failure = null;
     boolean cancelled = false;
+    boolean complete = false;
+    int sent = 0;
     try (LlmClient.LlmStream stream = llmClient.stream(connection, request)) {
       streams.put(runId, stream);
       while (true) {
@@ -423,20 +481,34 @@ public class AgentRuntime implements RunResumeTrigger {
           if (!delta.delta().isEmpty()) {
             producedAny = true;
             text.append(delta.delta());
-            appendWhileRunning(runId, AgentTraceType.TEXT_DELTA, payload("delta", delta.delta()));
+            if (phase == Phase.NORMAL) {
+              appendWhileRunning(runId, AgentTraceType.TEXT_DELTA, payload("delta", delta.delta()));
+            } else {
+              if (text.length() > 8L * config.maxTokens()) throw AnswerSelection.invalid();
+              // Hold incomplete sentences so a split identifier/JSON fragment cannot escape.
+              if (phase == Phase.ANSWER && "。！？\n".indexOf(text.charAt(text.length() - 1)) >= 0) {
+                String sentence = text.substring(sent);
+                emitSentence(runId, sentence);
+                sent = text.length();
+              }
+            }
           }
         } else if (event instanceof LlmStreamEvent.ToolCallDelta toolDelta) {
+          if (phase != Phase.NORMAL) throw AnswerSelection.invalid();
           producedAny = true;
           ToolCallBuilder builder = builders.computeIfAbsent(toolDelta.index(),
               ignored -> new ToolCallBuilder());
           builder.merge(toolDelta);
-        } else if (event instanceof LlmStreamEvent.Completed) {
+        } else if (event instanceof LlmStreamEvent.Completed end) {
+          complete = "stop".equals(end.finishReason());
           break;
         } else if (event instanceof LlmStreamEvent.Failed failed) {
           failure = failed;
           break;
         }
       }
+    } catch (BusinessException ex) {
+      throw ex;
     } catch (RuntimeException ex) {
       failure = new LlmStreamEvent.Failed("LLM_UPSTREAM_ERROR", "模型服务暂时不可用", true);
     } finally {
@@ -450,6 +522,13 @@ public class AgentRuntime implements RunResumeTrigger {
         return new StepResult(text.toString(), List.of(), failure, false, true);
       }
       return new StepResult("", List.of(), failure, false, producedAny);
+    }
+    if (phase != Phase.NORMAL && !timeoutExceeded(runId, sliceStart)) {
+      if (!complete || text.toString().isBlank()) throw AnswerSelection.invalid();
+      if (phase == Phase.ANSWER && sent < text.length()) {
+        String tail = text.substring(sent);
+        emitSentence(runId, tail);
+      }
     }
     List<LlmToolCall> calls = new ArrayList<>();
     int synthetic = 0;
@@ -473,7 +552,8 @@ public class AgentRuntime implements RunResumeTrigger {
         var prior = outputs.get(message.id());
         if (prior == null || prior.status() != AgentRunStatus.SUCCEEDED) continue;
         try {
-          promptBuilder.references(actor, prior.contextRefs(), toolCalls.findByRunId(prior.id()));
+          if (promptBuilder.project(actor, prior, toolCalls.findByRunId(prior.id()),
+              traces.tail(prior.id())).redact()) continue;
         } catch (BusinessException revoked) {
           continue;
         }
@@ -685,8 +765,25 @@ public class AgentRuntime implements RunResumeTrigger {
     return finished;
   }
 
-  private void finalizeSuccess(AgentRun run, CurrentUser actor, String text, String requestId,
-                               long sliceStart) {
+  private void finalizeSuccess(AgentRun run, String text, String requestId, long sliceStart,
+                               List<AnswerFacts.Item> items) {
+    locks.withLock(AgentLocks.runKey(run.id()), () -> transactions.inTransaction(() -> {
+      if (runs.lock(run.id()).filter(r -> r.status() == AgentRunStatus.RUNNING).isEmpty()) return;
+      CurrentUser actor = AgentAccess.requireBusiness(currentUsers.requireActive(run.userId()));
+      var calls = toolCalls.findByRunId(run.id());
+      promptBuilder.references(actor, run.contextRefs(), calls);
+      var checked = items == null ? null : promptBuilder.answers.recheck(actor, promptBuilder.answers.scope(calls), items);
+      if (checked != null && checked.lostAccess()) throw AnswerSelection.invalid();
+      if (timeoutExceeded(run.id(), sliceStart)) {
+        timeoutRun(run, sliceStart);
+        return;
+      }
+      saveAnswer(run, actor, text, requestId, checked == null ? null : checked.items());
+    }));
+  }
+
+  private void saveAnswer(AgentRun run, CurrentUser actor, String text, String requestId,
+                          List<AnswerFacts.Item> items) {
     OffsetDateTime now = OffsetDateTime.now(clock);
     AgentMessage assistant = messages.insert(new AgentMessage(0, run.sessionId(),
         MessageRole.ASSISTANT, text == null ? "" : text, run.id(), List.of(), now));
@@ -699,7 +796,7 @@ public class AgentRuntime implements RunResumeTrigger {
     traces.append(run.id(), AgentTraceType.TEXT,
         payload("text", text == null ? "" : text, "messageId", assistant.id()));
     traces.append(run.id(), AgentTraceType.RUN_FINISHED, payload(
-        "status", AgentRunStatus.SUCCEEDED.name(), "messageId", assistant.id()));
+        "status", AgentRunStatus.SUCCEEDED.name(), "messageId", assistant.id(), "answerItems", items));
     audit.append(actor, new AuditService.Entry(AuditAction.AGENT_RUN_FINISHED,
         AuditTarget.AGENT_RUN, run.id(), "session:" + run.sessionId(),
         "Agent 运行成功", AuditService.Result.SUCCESS, requestId));
