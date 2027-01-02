@@ -103,7 +103,32 @@ public final class TraceSchemaAssert {
         assertThat(payload.get("retryable")).isInstanceOf(Boolean.class);
       }
       case RUN_FINISHED -> {
-        exactKeys(payload, Set.of("status"), Set.of("status", "messageId", "errorCode"));
+        exactKeys(payload, Set.of("status"), Set.of("status", "messageId", "errorCode", "answerItems"));
+        if (payload.containsKey("answerItems")) {
+          assertThat(payload.get("status")).isEqualTo("SUCCEEDED");
+          JsonNode items = json.valueToTree(payload.get("answerItems"));
+          assertThat(items.isArray()).isTrue();
+          Set<Long> seen = new LinkedHashSet<>();
+          for (var item : items) {
+            assertThat(fieldNames(item)).containsExactlyInAnyOrder("event", "sources");
+            var eventRef = item.path("event");
+            assertThat(fieldNames(eventRef)).containsExactlyInAnyOrder("type", "id", "code");
+            assertThat(eventRef.path("type").asText()).isEqualTo("EVENT");
+            assertThat(eventRef.path("id").asLong()).isPositive();
+            assertThat(eventRef.path("code").asText()).isNotBlank();
+            assertThat(seen.add(eventRef.path("id").asLong())).isTrue();
+            assertThat(item.path("sources").isArray()).isTrue();
+            assertThat(item.path("sources").size()).isPositive();
+            Set<String> sources = new LinkedHashSet<>();
+            for (var source : item.path("sources")) {
+              assertThat(fieldNames(source)).containsExactlyInAnyOrder("ref", "label");
+              var ref = source.path("ref");
+              assertRefs(List.of(json.convertValue(ref, Map.class)));
+              assertThat(sources.add(ref.path("type").asText() + ref.path("id").asLong())).isTrue();
+              assertThat(source.path("label").asText()).isNotBlank().doesNotContain("<", ">", "\n");
+            }
+          }
+        }
         assertThat(payload.get("status")).isIn("SUCCEEDED", "FAILED", "CANCELLED", "TIMEOUT");
         if (payload.containsKey("errorCode")) {
           assertThat(ErrorCode.values()).extracting(Enum::name)

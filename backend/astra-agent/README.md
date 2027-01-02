@@ -22,6 +22,35 @@ mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify
 
 写入可提交缺字段的提案。本人通过 `GET /api/agent/approvals/{approvalId}` 读取 `proposed`、`missingFields` 和到期时间。确认传 `{"arguments":{...}}` 的完整版本；省略请求体仅用于完整有效的原提案。批准版本与决定一起保存，执行时再次校验。确认后用工具状态判断业务结果；同参重放不重复写入，异参冲突。历史只展示脱敏摘要和变更字段名。
 
+Skill 名称 1～80 字、说明可省略且最多 500 字、模板 1～10000 字，按 Unicode 码点计数。名称和模板不能全为空白。空白名单不开放任何工具，已有 Skill 保持原授权。
+
+## 最终事件选集（#73，OpenAPI 0.4.1）
+
+`astra.agent.answer-items-enabled` 默认 `false`，只控制新输出。混用期间保持关闭。先发布能同时读取缺省、空数组和非空选集的前端，验证实时与历史解析，确认旧页面全部刷新或退出，验收负责人确认后才允许设为 `true`。回滚时先关闭新输出，保留能读取新历史的服务端和前端。历史不补卡、不重新请求模型。
+
+只读事件回答使用同一 Run。工具返回的 `tool_result.refs` 只供执行过程查看。筛选和正文请求都不开放工具，各占一个外层步骤，共用原有时间、取消和 16 步上限。筛选只在内存中使用短引用，来源必须与查询时和复核时的事件关联相符。正文按句检查后推送。成功消息、终态和审计在同一事务内提交，订阅者在提交后收到终态。
+
+### 可复现样例
+
+在 `backend` 运行 `mvn -B -pl astra-agent -am -Dtest=AnswerSelectionTest -Dsurefire.failIfNoSpecifiedTests=false test`。下例为测试数据，编号仅用于核对接口；请勿在生产环境记录模型请求或正文。
+
+1. `sevenCandidatesTwoActionsAndIdenticalReplay` 问「我先处理哪两件，按截止时间排？」。`query_workbench` 返回 7 个事件。第 1、5 件由他人负责，第 2、4、7 件已完成。第 3、6 件本人未完成，截止时间分别为 15:00、16:00。第 3 件的第 3 条证据是「备件已到，更换后交给同事复测。」。
+2. Stub 筛选输出 `{"items":[{"eventRef":"e3","sources":["m9"]},{"eventRef":"e6","sources":["e6"]}]}`。正文请求只收到已核验的两件事项、所选依据、提问和范围。共 3 次请求，含首次工具规划。
+3. `seq=4` 是 7 个候选，`seq=5,6` 是正文增量。以下是通过 Controller 从 `afterSeq=6` 回放的最后两帧：
+
+```text
+id: 7
+event: text
+data: {"runId":1,"seq":7,"type":"text","payload":{"text":"先在15:00前更换接线盒，交给同事复测。再在16:00前核对夜班交接记录。","messageId":2},"createdAt":"2026-12-28T10:00:00+08:00"}
+
+id: 8
+event: run_finished
+data: {"runId":1,"seq":8,"type":"run_finished","payload":{"status":"SUCCEEDED","messageId":2,"answerItems":[{"event":{"type":"EVENT","id":103,"code":"YS-103"},"sources":[{"ref":{"type":"MESSAGE","id":509,"code":"M-509"},"label":"运维一组 · 王运维 · 14:33"}]},{"event":{"type":"EVENT","id":106,"code":"YS-106"},"sources":[{"ref":{"type":"EVENT","id":106,"code":"YS-106"},"label":"核对夜班交接记录"}]}]},"createdAt":"2026-12-28T10:00:00+08:00"}
+```
+
+4. 用同一用户比较实时终态、`afterSeq=7` 和 `GET /api/agent/runs/{runId}` 最后一帧。前端仅按 103、106 的顺序取概览，首卡展开。撤去消息 509 的访问权后，第 7 帧提示「部分引用已不可访问，原回答已隐藏。」，第 8 帧只剩 106。再撤去 106 时省略 `answerItems`。原序号与时间不变。只有完整查询确认无匹配时返回 `[]`，这时无需获取概览。分页未完且未选中时只说明范围。
+5. `ProductionApprovalMysqlTest.answerSelectionCommitsWithMessageBeforePublishingAndRechecksStoredLinks` 使用真实 Core、Workbench、Spring、MySQL 和 Stub 模型。订阅回调通过独立连接核对已提交消息和选集；仅变更证据关联后检查历史裁剪，再停用账号检查拒绝读取。运行方式见上方容器门禁。
+
 ## 全文会话摘要
 
 `summarize_conversation` 一次只处理一个可读 `conversationId`。`range` 默认北京时间 `TODAY`，另支持 `YESTERDAY`、`LAST_7_DAYS`、`LAST_30_DAYS`、`DATE_RANGE`（`fromDate` 和 `toDate` 均含当天）、`ALL`。指定 `messageIds` 时独立按集合读取，去重、整批验证可见性和会话归属。`limit` 仅控制分页大小（1～100）。分页沿用 Core 不透明游标，读完后按时间、ID 升序处理。空窗不扩查。

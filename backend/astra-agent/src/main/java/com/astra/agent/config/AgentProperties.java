@@ -5,6 +5,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /** Runtime limits for the single Agent runtime. */
 @ConfigurationProperties(prefix = "astra.agent")
 public class AgentProperties {
+  // Enable writes only after the compatible reader rollout. Previously stored answers stay readable.
+  private boolean answerItemsEnabled;
+  public boolean isAnswerItemsEnabled() { return answerItemsEnabled; }
+  public void setAnswerItemsEnabled(boolean enabled) { answerItemsEnabled = enabled; }
+
   private int maxSteps = 16;
   private int summaryTimeoutSeconds = 900;
   private int summaryContextTokens = 8192;

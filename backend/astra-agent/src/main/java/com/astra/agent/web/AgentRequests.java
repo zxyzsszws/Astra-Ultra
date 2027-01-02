@@ -11,6 +11,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
+import org.hibernate.validator.constraints.CodePointLength;
 
 /** Request DTOs whose JSON shape follows docs/openapi.yaml. */
 public final class AgentRequests {
@@ -43,9 +44,9 @@ public final class AgentRequests {
   public record RejectApprovalRequest(@Size(max = 500) String note) {}
 
   public record SkillUpsertRequest(
-      @NotBlank @Size(max = 80) String name,
-      @Size(max = 500) String description,
-      @NotBlank @Size(max = 10000) String promptTemplate,
+      @NotBlank @CodePointLength(max = 80) String name,
+      @CodePointLength(max = 500) String description,
+      @NotBlank @CodePointLength(max = 10000) String promptTemplate,
       @NotNull List<String> allowedTools,
       @NotNull Boolean enabled) {}
 

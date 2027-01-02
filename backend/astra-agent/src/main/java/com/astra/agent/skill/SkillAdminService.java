@@ -145,11 +145,11 @@ public class SkillAdminService {
   }
 
   private static String cleanName(String value) {
-    if (value == null || value.isBlank()) {
+    if (blank(value)) {
       throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Skill 名称不能为空");
     }
     String trimmed = value.trim();
-    if (trimmed.length() > 80) {
+    if (value.codePointCount(0, value.length()) > 80) {
       throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Skill 名称不能超过 80 字");
     }
     return trimmed;
@@ -157,20 +157,25 @@ public class SkillAdminService {
 
   private static String cleanDescription(String value) {
     String text = value == null ? "" : value.trim();
-    if (text.length() > 500) {
+    if (value != null && value.codePointCount(0, value.length()) > 500) {
       throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Skill 说明不能超过 500 字");
     }
     return text;
   }
 
   private static String cleanPrompt(String value) {
-    if (value == null || value.isBlank()) {
+    if (blank(value)) {
       throw new BusinessException(ErrorCode.VALIDATION_ERROR, "提示词模板不能为空");
     }
-    if (value.length() > 10000) {
+    if (value.codePointCount(0, value.length()) > 10000) {
       throw new BusinessException(ErrorCode.VALIDATION_ERROR, "提示词模板不能超过 10000 字");
     }
     return value;
+  }
+
+  private static boolean blank(String value) {
+    return value == null || value.codePoints().allMatch(c ->
+        Character.isWhitespace(c) || Character.isSpaceChar(c));
   }
 
   private static List<ToolName> parseTools(List<String> values) {

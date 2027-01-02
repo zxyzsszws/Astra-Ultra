@@ -51,6 +51,12 @@ public class AgentTraceService {
     return repository.findByRunId(runId);
   }
 
+  /** History permissions need only the terminal frame, not every prior text delta. */
+  public List<AgentTraceEvent> tail(long runId) {
+    int last = repository.maxSeq(runId);
+    return last == 0 ? List.of() : repository.findByRunIdAfterSeq(runId, last - 1);
+  }
+
   private void publishAfterCommit(AgentTraceEvent event) {
     if (TransactionSynchronizationManager.isSynchronizationActive()) {
       TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {

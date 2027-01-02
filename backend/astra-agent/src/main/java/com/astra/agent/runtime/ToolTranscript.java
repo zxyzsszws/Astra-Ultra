@@ -30,6 +30,10 @@ final class ToolTranscript {
     root.put("summary", summary);
     if (call.status() == ToolCallStatus.SUCCEEDED && call.resultData() != null) {
       root.set("data", json.valueToTree(call.resultData().get("data")));
+      if (root.get("data") instanceof ObjectNode data) {
+        data.remove("eventEvidence");
+        data.remove("eventChildren");
+      }
       root.set("refs", json.valueToTree(call.resultData().get("refs")));
       if (call.toolName() == ToolName.SUMMARIZE_CONVERSATION
           && root.path("data").has("readMessageIds")) {

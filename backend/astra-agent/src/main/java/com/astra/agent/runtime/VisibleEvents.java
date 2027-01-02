@@ -18,15 +18,25 @@ final class VisibleEvents {
 
   static Map<Long, EventOverview> require(WorkbenchQueryService workbench, CurrentUser actor,
                                          Collection<Long> eventIds) {
+    var result = available(workbench, actor, eventIds);
+    if (!result.keySet().containsAll(eventIds)) {
+      throw new BusinessException(ErrorCode.FORBIDDEN, "事件引用不可访问");
+    }
+    return result;
+  }
+
+  static Map<Long, EventOverview> available(WorkbenchQueryService workbench, CurrentUser actor,
+                                           Collection<Long> eventIds) {
     List<Long> ids = eventIds.stream().distinct().toList();
     var result = new LinkedHashMap<Long, EventOverview>();
     for (int i = 0; i < ids.size(); i += BATCH_SIZE) {
       var batch = ids.subList(i, Math.min(i + BATCH_SIZE, ids.size()));
       var rows = workbench.eventOverviews(actor, batch);
-      if (!rows.stream().map(EventOverview::eventId).toList().equals(batch)) {
-        throw new BusinessException(ErrorCode.FORBIDDEN, "事件引用不可访问");
+      for (var row : rows) {
+        if (!batch.contains(row.eventId()) || result.putIfAbsent(row.eventId(), row) != null) {
+          throw new BusinessException(ErrorCode.FORBIDDEN, "事件引用不可访问");
+        }
       }
-      rows.forEach(row -> result.put(row.eventId(), row));
     }
     return result;
   }

@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -44,17 +45,16 @@ public class AgentSseService {
   }
 
   public void stream(long runId, int afterSeq, OutputStream out) {
-    stream(runId, afterSeq, out, () -> {});
+    stream(runId, afterSeq, out, UnaryOperator.identity());
   }
 
-  void stream(long runId, int afterSeq, OutputStream out, Runnable authorize) {
+  void stream(long runId, int afterSeq, OutputStream out, UnaryOperator<List<AgentTraceEvent>> authorize) {
     BlockingQueue<AgentTraceEvent> queue = new LinkedBlockingQueue<>();
     AgentEventBus.Subscription subscription = eventBus.subscribe(runId, queue::offer);
     try {
       int lastSeq = Math.max(0, afterSeq);
       List<AgentTraceEvent> replayed = traces.replay(runId, lastSeq);
-      authorize.run();
-      for (AgentTraceEvent event : replayed) {
+      for (AgentTraceEvent event : authorize.apply(replayed)) {
         if (event.seq() <= lastSeq) {
           continue;
         }
@@ -68,8 +68,7 @@ public class AgentSseService {
         AgentTraceEvent event = queue.poll();
         while (event != null) {
           if (event.seq() > lastSeq) {
-            authorizeLive(event, authorize);
-            writeFrame(out, event);
+            writeFrame(out, authorize.apply(List.of(event)).get(0));
             lastSeq = event.seq();
             if (event.type() == AgentTraceType.RUN_FINISHED) {
               return;
@@ -88,8 +87,7 @@ public class AgentSseService {
             return;
           }
           if (tail.seq() > lastSeq) {
-            authorizeLive(tail, authorize);
-            writeFrame(out, tail);
+            writeFrame(out, authorize.apply(List.of(tail)).get(0));
             lastSeq = tail.seq();
             if (tail.type() == AgentTraceType.RUN_FINISHED) {
               return;
@@ -104,8 +102,7 @@ public class AgentSseService {
           continue;
         }
         if (live.seq() > lastSeq) {
-          authorizeLive(live, authorize);
-          writeFrame(out, live);
+          writeFrame(out, authorize.apply(List.of(live)).get(0));
           lastSeq = live.seq();
           if (live.type() == AgentTraceType.RUN_FINISHED) {
             return;
@@ -120,13 +117,6 @@ public class AgentSseService {
       // Client disconnected; the run keeps executing and persists every event for replay.
     } finally {
       subscription.close();
-    }
-  }
-
-  private static void authorizeLive(AgentTraceEvent event, Runnable authorize) {
-    switch (event.type()) {
-      case TEXT_DELTA, TEXT, TOOL_CALL, TOOL_RESULT, APPROVAL_REQUIRED -> authorize.run();
-      default -> { }
     }
   }
 
