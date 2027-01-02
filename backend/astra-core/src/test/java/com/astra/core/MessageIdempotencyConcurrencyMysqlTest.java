@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.astra.common.error.BusinessException;
 import com.astra.common.error.ErrorCode;
+import com.astra.common.security.CurrentUser;
 import com.astra.core.api.MessageCommand;
 import com.astra.core.audit.entity.AuditLog;
 import com.astra.core.chat.entity.ChatMessage;
@@ -18,6 +19,7 @@ import com.astra.core.support.CoreMysqlTestBase;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zaxxer.hikari.HikariDataSource;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -71,6 +73,7 @@ class MessageIdempotencyConcurrencyMysqlTest extends CoreMysqlTestBase {
   @Autowired MessageCommand messageCommand;
   @Autowired PlatformTransactionManager transactionManager;
   @Autowired JdbcTemplate jdbc;
+  @Autowired HikariDataSource dataSource;
 
   @BeforeEach
   void disarmLockSyncGate() {
@@ -488,6 +491,106 @@ class MessageIdempotencyConcurrencyMysqlTest extends CoreMysqlTestBase {
   }
 
   @Test
+  void tenOuterTransactionsSendFromDifferentMembersWithDefaultPool() throws Exception {
+    assertDefaultIsolation();
+    int senderCount = 10;
+    assertThat(dataSource.getMaximumPoolSize()).isEqualTo(senderCount);
+    List<Long> senderIds = new ArrayList<>();
+    for (long id = 30; id < 30 + senderCount; id++) {
+      user(id, "pool-" + id, "并发用户 " + id, 2, "测试", "OPS", "ACTIVE", null, false);
+      member(CONVERSATION, id);
+      senderIds.add(id);
+    }
+    List<Long> recipients = new ArrayList<>(MEMBERS);
+    recipients.addAll(senderIds);
+    long messagesBefore = messages.selectCount(null);
+    long dedupesBefore = dedupes.selectCount(null);
+    long auditsBefore = messageAuditCount();
+    TransactionTemplate outer = new TransactionTemplate(transactionManager);
+    ExecutorService pool = Executors.newFixedThreadPool(senderCount);
+    try (EventCapture capture = subscribeMembers(recipients)) {
+      List<Long> messageIds = new ArrayList<>();
+      for (int round = 0; round < 3; round++) {
+        CountDownLatch snapshots = new CountDownLatch(senderCount);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<MessageCommand.Result>> sends = new ArrayList<>();
+        for (long senderId : senderIds) {
+          String content = "默认连接池并发 " + round + "-" + senderId;
+          sends.add(pool.submit(() -> outer.execute(status -> {
+            var user = users.selectById(senderId);
+            CurrentUser sender = new CurrentUser(senderId, CurrentUser.Role.OPS, user.getAccount(),
+                user.getName(), user.getDepartmentId(), CurrentUser.AccountStatus.ACTIVE);
+            snapshots.countDown();
+            awaitLatch(start, 15);
+            return messageCommand.send(sender, new MessageCommand.Send(
+                CONVERSATION, content, 803L, Set.of(11L), content, "workbench:20"));
+          })));
+        }
+        try {
+          assertThat(snapshots.await(15, TimeUnit.SECONDS)).isTrue();
+          assertThat(dataSource.getHikariPoolMXBean().getActiveConnections()).isEqualTo(senderCount);
+        } finally {
+          start.countDown();
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        for (Future<MessageCommand.Result> send : sends) {
+          MessageCommand.Result result = send.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+          assertThat(result.deduplicated()).isFalse();
+          assertThat(result.message().replyToMessageId()).isEqualTo(803L);
+          assertThat(result.message().mentionedUserIds()).containsExactly(11L);
+          messageIds.add(result.message().id());
+        }
+      }
+      assertThat(messageIds).hasSize(30).doesNotHaveDuplicates();
+      assertThat(messages.selectCount(null)).isEqualTo(messagesBefore + 30);
+      assertThat(dedupes.selectCount(null)).isEqualTo(dedupesBefore + 30);
+      assertThat(messageAuditCount()).isEqualTo(auditsBefore + 30);
+      assertEventsFor(messageIds, capture);
+    } finally {
+      pool.shutdownNow();
+      assertThat(pool.awaitTermination(35, TimeUnit.SECONDS)).isTrue();
+    }
+  }
+
+  @Test
+  void explicitNonPositiveReplyIdsCannotCreateOrReplayMessages() throws Exception {
+    String token = login("U008");
+    long messagesBefore = messages.selectCount(null);
+    long dedupesBefore = dedupes.selectCount(null);
+    long auditsBefore = messageAuditCount();
+    try (EventCapture capture = subscribeMembers()) {
+      List<MvcResult> first = runConcurrently(token, List.of(
+          new SendCall("invalid-new", "{\"content\":\"无效引用\",\"replyToMessageId\":0}")));
+      assertThat(statuses(first)).containsExactly(400);
+      assertRequestIds(bodies(first));
+      assertThat(messages.selectCount(null)).isEqualTo(messagesBefore);
+      assertThat(dedupes.selectCount(null)).isEqualTo(dedupesBefore);
+      assertThat(messageAuditCount()).isEqualTo(auditsBefore);
+      assertThat(capture.events().values()).allSatisfy(events -> assertThat(events).isEmpty());
+
+      List<MvcResult> accepted = runConcurrently(token, List.of(
+          new SendCall("valid-key", "{\"content\":\"合法缺省\"}")));
+      assertThat(statuses(accepted)).containsExactly(200);
+      long messageId = messageIds(bodies(accepted)).iterator().next();
+      for (long invalid : List.of(0L, -1L)) {
+        List<MvcResult> retries = runConcurrently(token, List.of(new SendCall("valid-key",
+            "{\"content\":\"合法缺省\",\"replyToMessageId\":" + invalid + "}")));
+        assertThat(statuses(retries)).containsExactly(400);
+        assertRequestIds(bodies(retries));
+      }
+      var nullReply = runConcurrently(token, List.of(new SendCall("valid-key",
+          "{\"content\":\"合法缺省\",\"replyToMessageId\":null}")));
+      assertThat(statuses(nullReply)).containsExactly(200);
+      assertThat(messageIds(bodies(nullReply))).containsExactly(messageId);
+      assertThat(bodies(nullReply).get(0).at("/data/deduplicated").asBoolean()).isTrue();
+      assertThat(messages.selectCount(null)).isEqualTo(messagesBefore + 1);
+      assertThat(dedupes.selectCount(null)).isEqualTo(dedupesBefore + 1);
+      assertThat(messageAuditCount()).isEqualTo(auditsBefore + 1);
+      assertOneEventSet(capture, messageId);
+    }
+  }
+
+  @Test
   void crossConversationSameSenderKeyedAndKeylessSendsAllSucceed() throws Exception {
     assertDefaultIsolation();
     addCrossConversationFixtures();
@@ -680,7 +783,7 @@ class MessageIdempotencyConcurrencyMysqlTest extends CoreMysqlTestBase {
   }
 
   private void assertEventsFor(List<Long> messageIds, EventCapture capture) {
-    for (long userId : MEMBERS) {
+    for (long userId : capture.events().keySet()) {
       List<ChatEventBus.ChatSseEvent> events = capture.events().get(userId);
       List<Long> createdIds = events.stream()
           .filter(event -> "message.created".equals(event.eventName()))
@@ -702,9 +805,13 @@ class MessageIdempotencyConcurrencyMysqlTest extends CoreMysqlTestBase {
   }
 
   private EventCapture subscribeMembers() {
+    return subscribeMembers(MEMBERS);
+  }
+
+  private EventCapture subscribeMembers(List<Long> recipients) {
     Map<Long, List<ChatEventBus.ChatSseEvent>> events = new ConcurrentHashMap<>();
     List<ChatEventBus.Subscription> subscriptions = new ArrayList<>();
-    for (long userId : MEMBERS) {
+    for (long userId : recipients) {
       List<ChatEventBus.ChatSseEvent> list = new CopyOnWriteArrayList<>();
       events.put(userId, list);
       subscriptions.add(eventBus.subscribe(userId, list::add));

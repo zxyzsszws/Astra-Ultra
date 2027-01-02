@@ -216,6 +216,9 @@ public class MessageCommandImpl implements MessageCommand {
     if (command.intent() == null || command.intent().isBlank()) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "发送意图不能为空");
     }
+    if (command.replyToMessageId() != null && command.replyToMessageId() <= 0L) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "引用消息编号必须为正数");
+    }
     if (command.idempotencyKey() != null
         && command.idempotencyKey().length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "幂等键超出长度限制");
