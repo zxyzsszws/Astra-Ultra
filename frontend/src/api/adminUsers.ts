@@ -22,7 +22,11 @@ function isPage(value: unknown): value is S['AdminUserList'] {
     count(stats.active) &&
     count(stats.disabled) &&
     isRecord(stats.roleCounts) &&
-    Object.values(stats.roleCounts).every(count)
+    Object.values(stats.roleCounts).every(count) &&
+    (value.departmentOptions === undefined ||
+      (Array.isArray(value.departmentOptions) && value.departmentOptions.every(option =>
+        isRecord(option) && count(option.id) && Number(option.id) > 0 &&
+        typeof option.name === 'string' && option.name.trim().length > 0)))
   )
 }
 export function listAdminUsers(token: string, params: Query, signal: AbortSignal) {

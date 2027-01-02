@@ -35,7 +35,7 @@ const loading = ref(false)
 const expanded = ref<string[]>([])
 const expandedQuestions = ref<number[]>([])
 const replyQuestionId = ref<number>()
-const ordinaryReplyOpen = ref(false)
+let returnSource: { id: number; buttonIndex: number } | undefined
 const replyPanel = ref<HTMLElement>()
 const root = ref<HTMLElement>()
 let request: AbortController | undefined
@@ -84,29 +84,34 @@ const returnTo = computed(() => {
   }
   return { path: '/work', query }
 })
-const selected = computed(() => {
-  const item = detail.value
-  if (!item) return undefined
-  if (item.itemType === 'question') return item.questions[0]
-  const id = matchedQuestionIds.value.find((value) => item.questions.some((question) => question.id === value))
-  return item.questions.find((question) => question.id === id)
-})
 const sources = computed(() => new Map(detail.value?.sources.map((source) => [source.id, source]) ?? []))
+const evidenceByMessage = computed(() => new Map(detail.value?.evidence.map((source) => [source.messageId, source]) ?? []))
+const orderedEvidence = computed(() => [...(detail.value?.evidence ?? [])]
+  .sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt) || b.id - a.id))
 const visibleProgress = computed(
   () => detail.value?.progress.messageIds.filter((id) => sources.value.has(id)) ?? [],
 )
+function sourceLabel(id: number): string {
+  const source = sources.value.get(id)
+  const evidence = evidenceByMessage.value.get(id)
+  const at = source?.sentAt || evidence?.sentAt
+  return [source?.conversationName || evidence?.conversationName, source?.senderName || evidence?.senderName, at && time(at)]
+    .filter(Boolean).join(' · ') || '查看相关消息'
+}
 const timelineRows = computed<TimelineRow[]>(() => {
   const item = detail.value
   if (!item) return []
   const rows: TimelineRow[] = []
+  const visibleFacts = new Set(visibleProgress.value)
   for (const question of item.questions) {
-    const messageId = question.sourceMessageIds.find((id) => sources.value.has(id))
-    rows.push({ id: `question-${question.id}`, actor: question.askedBy.name, action: '提问', at: question.askedAt, content: question.questionText, messageId, questionId: question.id })
+    rows.push({ id: `question-${question.id}`, actor: question.askedBy.name, action: '提问', at: question.askedAt, content: question.questionText, questionId: question.id })
     for (const reply of question.replies) {
       rows.push({ id: `reply-${reply.id}`, actor: reply.repliedBy.name, action: '答复', at: reply.createdAt, content: reply.content, messageId: sources.value.has(reply.messageId) ? reply.messageId : undefined, questionId: question.id })
     }
   }
   for (const evidence of item.evidence) {
+    if (!visibleFacts.has(evidence.messageId) || evidence.useType === 'CONTEXT_ONLY' ||
+      !evidence.summary.trim() || rows.some(row => row.messageId === evidence.messageId)) continue
     rows.push({ id: `evidence-${evidence.id}`, actor: evidence.senderName, action: evidence.stage || evidence.kind || '进展', at: evidence.sentAt, content: evidence.summary, messageId: sources.value.has(evidence.messageId) ? evidence.messageId : undefined })
   }
   return rows.sort((left, right) => Date.parse(left.at) - Date.parse(right.at) || left.id.localeCompare(right.id))
@@ -116,8 +121,7 @@ const tabKeysWithCount = computed(() => tabKeys.map((tab) => ({
   count: tab.key === 'questions' ? detail.value?.questions.length ?? 0 : tab.key === 'tasks' ? detail.value?.tasks.length ?? 0 : tab.key === 'timeline' ? timelineRows.value.length : detail.value?.evidence.length ?? 0,
 })))
 
-function questionIsMatched(id: number): boolean { return matchedQuestionIds.value.includes(id) }
-function questionExpanded(id: number): boolean { return expandedQuestions.value.includes(id) || questionIsMatched(id) || selected.value?.id === id }
+function questionExpanded(id: number): boolean { return expandedQuestions.value.includes(id) }
 function setActiveTab(tab: TabKey) {
   activeTab.value = tab
   if (readTab(route.query.tab) !== tab) void router.replace({ query: { ...route.query, tab: tab === 'questions' ? undefined : tab } })
@@ -127,17 +131,10 @@ function toggleQuestion(id: number) {
 }
 function openQuestionReply(id: number) {
   replyQuestionId.value = id
-  ordinaryReplyOpen.value = false
   void nextTick(focusInlineReply)
-}
-function openOrdinaryReply() {
-  replyQuestionId.value = undefined
-  ordinaryReplyOpen.value = !ordinaryReplyOpen.value
-  if (ordinaryReplyOpen.value) void nextTick(focusInlineReply)
 }
 function closeInlineReply() {
   replyQuestionId.value = undefined
-  ordinaryReplyOpen.value = false
 }
 function focusInlineReply() {
   const candidate = replyPanel.value as unknown as HTMLElement | HTMLElement[] | undefined
@@ -150,26 +147,14 @@ function toggle(key: string) {
 }
 function time(date?: string | null) { return date ? dayjs(date).format('MM-DD HH:mm') : '—' }
 function openConversation(_conversationId: number, anchorId: number) {
+  const buttons = Array.from(root.value?.querySelectorAll<HTMLElement>(`[data-source-anchor="${anchorId}"]`) ?? [])
+  returnSource = { id: anchorId, buttonIndex: Math.max(0, buttons.indexOf(document.activeElement as HTMLElement)) }
   const from = route.fullPath.startsWith('/') ? route.fullPath : `/work/${route.params.itemType}/${route.params.itemId}`
   void router.push({ path: '/messages', query: { messageId: String(anchorId), from } })
 }
 function showSource(id: number) {
   if (!sources.value.has(id)) return
   openConversation(sources.value.get(id)!.conversationId, id)
-}
-async function choose(issue?: number, focus = false) {
-  const nextQuery: Record<string, string | undefined> = { ...route.query, issue: issue ? String(issue) : undefined }
-  if (issue && !parseIds(route.query.questions).length) nextQuery.questions = String(issue)
-  if (detail.value?.itemType === 'event') await router.replace({ query: nextQuery })
-  if (issue) {
-    activeTab.value = 'questions'
-    if (!expandedQuestions.value.includes(issue)) expandedQuestions.value.push(issue)
-  }
-  if (focus) {
-    if (issue) openQuestionReply(issue)
-    await nextTick()
-    focusInlineReply()
-  }
 }
 function applyRouteMatches() {
   if (!detail.value) return
@@ -194,7 +179,7 @@ async function load(refresh = false) {
     expanded.value = []
     expandedQuestions.value = []
     replyQuestionId.value = undefined
-    ordinaryReplyOpen.value = false
+    returnSource = undefined
     detail.value = undefined
   }
   if ((itemType !== 'event' && itemType !== 'question') || !Number.isSafeInteger(itemId) || itemId < 1) {
@@ -208,19 +193,30 @@ async function load(refresh = false) {
     if (!signal.aborted && token === auth.token) {
       detail.value = {
         ...data,
-        questions: data.questions.map(question => ({
+        questions: [...data.questions].sort((a, b) => Date.parse(b.askedAt) - Date.parse(a.askedAt) || b.id - a.id).map(question => ({
           ...question,
           replies: [...question.replies].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id - b.id),
         })),
       }
-      applyRouteMatches()
+      if (!refresh || !expandedQuestions.value.length) applyRouteMatches()
+      if (!data.questions.some(question => question.id === replyQuestionId.value)) replyQuestionId.value = undefined
       workspace.setTitle(`${itemType}:${itemId}`, data.title)
+      if (returnSource) {
+        const target = returnSource
+        returnSource = undefined
+        await nextTick()
+        if (!signal.aborted && sources.value.has(target.id))
+          root.value?.querySelectorAll<HTMLElement>(`[data-source-anchor="${target.id}"]`)[target.buttonIndex]?.focus({ preventScroll: true })
+      }
     }
   } catch (error) {
     if (signal.aborted || token !== auth.token) return
     if (error instanceof ApiError && [403, 404].includes(error.status)) {
       unavailable.value = true
       detail.value = undefined
+      replyQuestionId.value = undefined
+      expandedQuestions.value = []
+      returnSource = undefined
       workspace.setTitle(`${itemType}:${itemId}`, '')
       dropPrefix(`${itemType}:${itemId}:`)
     } else failed.value = true
@@ -241,7 +237,7 @@ onActivated(() => {
   unavailable.value = false
   failed.value = false
   workspace.setTitle(`${route.params.itemType}:${route.params.itemId}`, '')
-  void load()
+  void load(true)
 })
 watch(() => [route.query.questions, route.query.tasks, route.query.issue, route.query.task, route.query.tab] as const, () => {
   activeTab.value = readTab(route.query.tab)
@@ -273,40 +269,66 @@ onBeforeUnmount(() => request?.abort())
     <template v-if="detail">
       <div class="headline"><h1>{{ detail.title }}</h1></div>
       <section class="summary" aria-label="当前进展">
-        <div class="summary-line"><strong>当前进展</strong><small>证据时间 {{ time(detail.progress.evidenceTime) }}</small>
-          <button v-for="(id, index) in visibleProgress.slice(0, expanded.includes('cites') ? undefined : 4)" :key="id" type="button" class="cite" :title="sources.get(id)?.code" @click="showSource(id)">[{{ index + 1 }}]</button>
-          <button v-if="visibleProgress.length > 4" type="button" class="link" @click="toggle('cites')">{{ expanded.includes('cites') ? '收起' : '+' + (visibleProgress.length - 4) }}</button>
-        </div>
-        <p class="lead">{{ detail.progress.summary || '暂无进展摘要' }}</p><p><strong>下一步</strong>{{ detail.nextStep || '待明确' }}</p><p><strong>责任人</strong>{{ detail.ownerName || '待认领' }}</p>
-        <button v-if="detail.itemType === 'event'" type="button" class="ordinary-reply-open link" :aria-label="ordinaryReplyOpen ? '关闭就地回复' : undefined" @click="openOrdinaryReply">{{ ordinaryReplyOpen ? '收起普通消息' : '发送普通消息' }}</button>
+        <p class="lead"><strong>当前进展</strong>{{ detail.progress.summary || '暂无进展摘要' }}</p>
+        <p v-if="visibleProgress.length" class="summary-line">
+          <button v-for="id in visibleProgress.slice(0, expanded.includes('cites') ? undefined : 1)" :key="id"
+            type="button" class="link" :title="sources.get(id)?.code" :data-source-anchor="id" @click="showSource(id)">{{ sourceLabel(id) }}</button>
+          <button v-if="visibleProgress.length > 1" type="button" class="link" :aria-expanded="expanded.includes('cites')" @click="toggle('cites')">{{ expanded.includes('cites') ? '收起证据' : '查看相关证据' }}</button>
+        </p>
+        <p><strong>下一步</strong>{{ detail.nextStep || '待明确' }}</p>
       </section>
-      <div v-if="ordinaryReplyOpen" ref="replyPanel" class="inline-reply ordinary-reply">
-
-        <WorkbenchReply :key="detail.itemType + detail.itemId + ':ordinary'" compact :detail="detail" @select="choose($event)" @view="openConversation" @sent="load(true)" />
-      </div>
       <nav class="detail-tabs" role="tablist" aria-label="事件详情分区">
         <button v-for="tab in tabKeysWithCount" :id="`detail-tab-${tab.key}`" :key="tab.key" type="button" role="tab" :aria-selected="activeTab === tab.key" :aria-controls="`detail-panel-${tab.key}`" @click="setActiveTab(tab.key)">{{ tab.label }} <small>{{ tab.count }}</small></button>
       </nav>
       <section v-if="activeTab === 'questions'" id="detail-panel-questions" class="detail-panel" role="tabpanel" aria-labelledby="detail-tab-questions">
-        <div class="panel-heading"><h2>问题单</h2><span>{{ detail.questions.length }} 个可见问题</span></div><p v-if="!detail.questions.length" class="muted">暂无问题记录</p>
-        <article v-for="question in detail.questions" :key="question.id" :data-question-id="question.id" class="question" :class="{ matched: questionIsMatched(question.id), selected: selected?.id === question.id }">
-          <button type="button" class="question-head" :aria-expanded="questionExpanded(question.id)" @click="toggleQuestion(question.id)"><AppIcon name="chevron" :class="{ rotated: questionExpanded(question.id) }" /><strong>{{ question.title }}</strong><code>{{ question.code }}</code><span class="status-text" :data-status="question.status">{{ questionLabels[question.status] }}</span></button>
-          <div class="question-meta">{{ question.askedBy.name }} 提问 · {{ question.assignee ? '处理人 ' + question.assignee.name : '待认领' }} · 答复 {{ question.replies.length }} <button v-if="question.sourceMessageIds.some((id) => sources.has(id))" type="button" class="timeline-time" @click="showSource(question.sourceMessageIds.find((id) => sources.has(id))!)">{{ time(question.askedAt) }}</button><span v-else>{{ time(question.askedAt) }}</span><span v-if="selected?.id === question.id" class="current-tag">当前关联</span></div>
+        <p v-if="!detail.questions.length" class="muted">暂无问题记录</p>
+        <article v-for="question in detail.questions" :key="question.id" :data-question-id="question.id" class="question">
+          <button type="button" class="question-head" :aria-expanded="questionExpanded(question.id)" @click="toggleQuestion(question.id)">
+            <AppIcon name="chevron" :class="{ rotated: questionExpanded(question.id) }" />
+            <strong>{{ question.title }}</strong>
+            <span class="status-text" :data-status="question.status">{{ questionLabels[question.status] }}</span>
+          </button>
+          <div class="question-meta">
+            <span>{{ question.code }}</span><span>{{ question.assignee ? '处理人 ' + question.assignee.name : '待认领' }}</span>
+            <span>{{ question.replies.length }} 条答复</span>
+          </div>
           <div v-if="questionExpanded(question.id)" class="discussion">
-            <div class="discussion-node"><span class="node-icon">？</span><div class="node-body"><div><strong>{{ question.askedBy.name }}</strong><span>提问</span></div><p>{{ question.questionText }}</p><button v-if="question.sourceMessageIds.some((id) => sources.has(id))" type="button" class="timeline-time" @click="showSource(question.sourceMessageIds.find((id) => sources.has(id))!)">{{ time(question.askedAt) }} · 原话</button></div></div>
-            <div v-for="reply in question.replies" :key="reply.id" class="discussion-node"><span class="node-icon reply-icon">↩</span><div class="node-body"><div><strong>{{ reply.repliedBy.name }}</strong><span>答复</span></div><p>{{ reply.content }}</p><button v-if="sources.has(reply.messageId)" type="button" class="timeline-time" @click="showSource(reply.messageId)">{{ time(reply.createdAt) }} · 原话</button><span v-else class="plain-time">{{ time(reply.createdAt) }}</span></div></div>
-            <div class="question-actions"><button v-if="selected?.id !== question.id" type="button" class="link" @click="choose(question.id, true)">选择该问题</button><span v-else class="muted">已关联此问题</span><button v-if="question.sourceMessageIds.some((id) => sources.has(id))" type="button" class="link" @click="showSource(question.sourceMessageIds.find((id) => sources.has(id))!)">查看原话</button><button v-if="replyQuestionId === question.id" type="button" aria-label="关闭就地回复" class="link reply-open" @click="closeInlineReply">收起输入框</button><button v-else type="button" class="link reply-open" @click="openQuestionReply(question.id)">{{ question.replies.length ? '补充答复' : '回复问题' }}</button></div>
+            <div class="discussion-node">
+              <span class="node-icon"><AppIcon name="work" /></span>
+              <div class="node-body">
+                <div class="timeline-meta"><strong>{{ question.askedBy.name }}</strong><span>提问</span><time>{{ time(question.askedAt) }}</time></div>
+                <p>{{ question.questionText }}</p>
+              </div>
+            </div>
+            <div v-for="reply in question.replies" :key="reply.id" class="discussion-node">
+              <span class="node-icon reply-icon"><AppIcon name="reply" /></span>
+              <div class="node-body">
+                <div class="timeline-meta"><strong>{{ reply.repliedBy.name }}</strong><span>答复</span>
+                  <button v-if="sources.has(reply.messageId)" type="button" class="timeline-time"
+                    :data-source-anchor="reply.messageId" @click="showSource(reply.messageId)">{{ time(reply.createdAt) }} · 查看消息</button>
+                  <time v-else>{{ time(reply.createdAt) }}</time>
+                </div>
+                <p>{{ reply.content }}</p>
+              </div>
+            </div>
+            <div v-if="question.sourceMessageIds.some(id => sources.has(id))" class="question-evidence">
+              <span class="muted">相关证据</span>
+              <button v-for="id in question.sourceMessageIds.filter(id => sources.has(id))" :key="id"
+                type="button" class="link" :data-source-anchor="id" @click="showSource(id)">{{ sourceLabel(id) }}</button>
+            </div>
+            <div class="question-actions">
+              <button v-if="replyQuestionId === question.id" type="button" aria-label="关闭就地回复" class="link reply-open" @click="closeInlineReply">收起输入框</button>
+              <button v-else type="button" class="link reply-open" @click="openQuestionReply(question.id)"><AppIcon name="reply" />{{ question.replies.length ? '补充答复' : '回复问题' }}</button>
+            </div>
             <div v-if="replyQuestionId === question.id" ref="replyPanel" class="inline-reply">
-
-              <WorkbenchReply compact :detail="detail" :question-id="question.id" @select="choose($event)" @view="openConversation" @sent="load(true)" />
+              <WorkbenchReply :key="question.id" compact :detail="detail" :question-id="question.id" @view="openConversation" @sent="load(true)" />
             </div>
           </div>
-          <button v-else type="button" class="question-open link" @click="toggleQuestion(question.id)">展开讨论</button>
         </article>
       </section>
       <section v-else-if="activeTab === 'tasks'" id="detail-panel-tasks" class="detail-panel" role="tabpanel" aria-labelledby="detail-tab-tasks"><WorkbenchTasks v-if="detail.itemType === 'event'" :event-code="detail.code" :target-id="matchedTaskIds[0]" :target-ids="matchedTaskIds" :tasks="detail.tasks" :sources="detail.sources" @source="showSource" @changed="load(true)" /><p v-else class="muted">独立问题没有可见任务。</p></section>
-      <section v-else-if="activeTab === 'timeline'" id="detail-panel-timeline" class="detail-panel" role="tabpanel" aria-labelledby="detail-tab-timeline"><div class="panel-heading"><h2>处理经过</h2><span>{{ timelineRows.length }} 条记录</span></div><p v-if="!timelineRows.length" class="muted">暂无有依据的处理记录</p><div v-else class="timeline-list"><article v-for="row in timelineRows" :key="row.id" class="timeline-row"><span class="node-icon">·</span><div><div class="timeline-meta"><strong>{{ row.actor }}</strong><span>{{ row.action }}</span><time>{{ time(row.at) }}</time></div><p>{{ row.content }}</p><button v-if="row.messageId" type="button" class="timeline-time" @click="showSource(row.messageId)">查看原话</button></div></article></div></section>
-      <section v-else id="detail-panel-evidence" class="detail-panel" role="tabpanel" aria-labelledby="detail-tab-evidence"><div class="panel-heading"><h2>消息证据</h2><span>{{ detail.evidence.length }} 条可见证据</span></div><p v-if="!detail.evidence.length" class="muted">暂无消息证据</p><article v-for="entry in detail.evidence" :key="entry.id" class="evidence-row"><div class="evidence-meta"><strong>{{ entry.senderName }}</strong><span>{{ entry.conversationName }}</span><span>{{ entry.stage || entry.kind }}</span><time>{{ time(entry.sentAt) }}</time><span v-if="entry.useType === 'CONTEXT_ONLY'" class="readonly-tag">只读背景</span></div><p>{{ entry.summary }}</p><button v-if="sources.has(entry.messageId)" type="button" class="cite" :title="entry.messageCode" @click="showSource(entry.messageId)">{{ entry.messageCode }}</button></article></section>
+      <section v-else-if="activeTab === 'timeline'" id="detail-panel-timeline" class="detail-panel" role="tabpanel" aria-labelledby="detail-tab-timeline"><div class="panel-heading"><h2>处理经过</h2><span>{{ timelineRows.length }} 条记录</span></div><p v-if="!timelineRows.length" class="muted">暂无有依据的处理记录</p><div v-else class="timeline-list"><article v-for="row in timelineRows" :key="row.id" class="timeline-row"><span class="node-icon">·</span><div><div class="timeline-meta"><strong>{{ row.actor }}</strong><span>{{ row.action }}</span><time>{{ time(row.at) }}</time></div><p>{{ row.content }}</p><button v-if="row.messageId" type="button" class="timeline-time" :data-source-anchor="row.messageId" @click="showSource(row.messageId)">查看消息</button></div></article></div></section>
+      <section v-else id="detail-panel-evidence" class="detail-panel" role="tabpanel" aria-labelledby="detail-tab-evidence"><div class="panel-heading"><h2>消息证据</h2><span>{{ detail.evidence.length }} 条可见证据</span></div><p v-if="!detail.evidence.length" class="muted">暂无消息证据</p><article v-for="entry in orderedEvidence" :key="entry.id" class="evidence-row"><div class="evidence-meta"><strong>{{ entry.senderName }}</strong><span>{{ entry.conversationName }}</span><span>{{ entry.stage || entry.kind }}</span><time>{{ time(entry.sentAt) }}</time><span v-if="entry.useType === 'CONTEXT_ONLY'" class="readonly-tag">只读背景</span></div><p>{{ entry.summary.trim() || '暂无可用摘要' }}</p><button v-if="sources.has(entry.messageId)" type="button" class="timeline-time" :title="entry.messageCode" :data-source-anchor="entry.messageId" @click="showSource(entry.messageId)">查看消息</button></article></section>
     </template>
   </div>
 </template>
@@ -320,7 +342,7 @@ onBeforeUnmount(() => request?.abort())
 .back svg { width: 15px; transform: rotate(180deg); }
 .pending-tag, .current-tag, .readonly-tag { padding: 3px 7px; border-radius: var(--radius-xs); color: var(--color-brand-primary); background: var(--color-brand-primary-soft); font-size: var(--font-size-12); }
 .headline { justify-content: space-between; gap: var(--space-12); }
-h1 { max-width: 75%; font-size: var(--font-size-22); line-height: 1.35; }
+h1 { font-size: var(--workspace-detail-title-size); font-weight: var(--workspace-detail-title-weight); line-height: var(--workspace-detail-title-line); color: var(--workspace-text); }
 .summary { margin: var(--space-10) 0 var(--space-14); padding: 0 0 var(--space-12); border-bottom: 1px solid var(--color-border-subtle); }
 .summary strong { margin-right: var(--space-10); color: var(--color-brand-primary); }
 .summary small, .muted, .question-meta, .plain-time { color: var(--color-text-tertiary); font-size: var(--font-size-12); }
@@ -340,12 +362,11 @@ h1 { max-width: 75%; font-size: var(--font-size-22); line-height: 1.35; }
 .panel-heading { justify-content: space-between; margin-bottom: var(--space-12); }
 .panel-heading h2 { font-size: var(--font-size-16); }
 .panel-heading span { color: var(--color-text-tertiary); font-size: var(--font-size-12); }
-.question { margin-bottom: var(--space-10); padding: var(--space-12); border: 1px solid var(--color-border-default); border-radius: var(--radius-lg); }
-.question.matched { box-shadow: inset 3px 0 0 var(--color-brand-primary); }
-.question.selected { border-color: var(--color-brand-primary); }
+.question { padding: var(--space-12) 0; border-bottom: 1px solid var(--color-border-subtle); }
 .question-head { width: 100%; min-height: 32px; padding: 0; color: var(--color-text-primary); text-align: left; }
 .question-head svg { width: 14px; color: var(--color-text-tertiary); transition: transform 150ms ease; }
-.question-head svg.rotated { transform: rotate(90deg); }
+.question-head svg { transform: rotate(-90deg); }
+.question-head svg.rotated { transform: none; }
 .question-head strong { min-width: 0; flex: 1; font-size: var(--font-size-13-5); }
 .question-head code { color: var(--color-text-tertiary); font-size: var(--font-size-12); }
 .status-text { font-size: var(--font-size-12); font-weight: 600; }
@@ -369,7 +390,10 @@ h1 { max-width: 75%; font-size: var(--font-size-22); line-height: 1.35; }
 .timeline-row { display: flex; gap: var(--space-8); padding: var(--space-8) 0 var(--space-12) var(--space-8); }
 .timeline-meta { color: var(--color-text-tertiary); font-size: var(--font-size-12); }
 .timeline-meta strong { color: var(--color-text-primary); }
-.timeline-meta time { margin-left: auto; }
+.timeline-meta :is(time,.timeline-time) { margin-left: auto; }
+.timeline-row > div { flex:1; min-width:0; }
+.question-evidence { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-8); }
+.question-actions svg,.node-icon svg { width:var(--workspace-chevron); height:var(--workspace-chevron); }
 .evidence-row { padding: var(--space-10) 0; border-bottom: 1px solid var(--color-border-subtle); }
 .evidence-meta { color: var(--color-text-tertiary); font-size: var(--font-size-12); }
 .evidence-meta strong { color: var(--color-text-primary); }

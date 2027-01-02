@@ -13,6 +13,12 @@ const replies = new Map<string, unknown>()
 provide('messageDrafts', chat)
 provide('replyDrafts', replies)
 const quotes = ref<Record<string, components['schemas']['Message'] | null>>({})
+const adminPages = [
+  { path: 'users', label: '用户与权限', icon: 'directory' },
+  { path: 'skills', label: 'Skill 管理', icon: 'puzzle' },
+  { path: 'model', label: '模型配置', icon: 'cpu' },
+  { path: 'audit', label: '审计日志', icon: 'document' },
+] as const
 provide('messageQuotes', quotes)
 const unsubscribe = onScopeRemoved(prefix => {
   for (const key of Object.keys(quotes.value)) {
@@ -28,13 +34,13 @@ onBeforeUnmount(unsubscribe)
 <template>
   <div v-if="user.role === 'ADMIN'" class="shell">
     <aside>
-      <div class="brand-lockup"><AppIcon class="brand-mark" name="spark" /><span>Astra</span></div>
-      <AccountMenu :user="user" @logout="$emit('logout')" />
-      <nav aria-label="主导航">
-        <RouterLink to="/admin/users" title="系统管理" aria-label="系统管理" :aria-current="$route.meta.area === 'admin' ? 'page' : undefined">
-          <AppIcon name="admin" /><span>系统管理</span>
+      <div class="brand-lockup"><strong>Astra</strong><span>系统管理</span></div>
+      <nav aria-label="管理功能">
+        <RouterLink v-for="page in adminPages" :key="page.path" :to="'/admin/' + page.path">
+          <AppIcon :name="page.icon" /><span>{{ page.label }}</span>
         </RouterLink>
       </nav>
+      <AccountMenu class="admin-account" :user="user" @logout="$emit('logout')" />
     </aside>
     <main><slot /></main>
   </div>
@@ -45,15 +51,14 @@ onBeforeUnmount(unsubscribe)
   grid-template-columns: var(--layout-rail-width) minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
+  background: var(--color-bg-page);
 }
 main {
   min-height: 0;
   overflow: auto;
 }
 aside {
-  background: var(--color-bg-rail);
-  border-right: 1px solid var(--color-border-side);
-  padding: var(--space-12) var(--space-10);
+  padding: var(--space-16);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -67,9 +72,7 @@ aside {
 nav {
   display: flex;
   flex-direction: column;
-  overflow: auto;
   padding: var(--space-4);
-  margin: -4px;
   gap: var(--space-4);
 }
 nav a {
@@ -81,54 +84,29 @@ nav a {
   color: var(--color-text-secondary);
   gap: var(--space-10);
 }
-nav small {
-  margin-left: auto;
-}
 nav [aria-current='page'] {
-  background: var(--color-bg-canvas);
-  color: var(--color-brand-primary);
-  box-shadow: var(--shadow-rail-active);
+  background: var(--color-bg-selected-soft);
+  color: var(--workspace-button-base);
   font-weight: 600;
 }
-@media (max-width: 1023px) {
-  .shell {
-    grid-template-columns: var(--layout-rail-collapsed) minmax(0, 1fr);
-  }
-  nav span,
-  nav small,
-  .brand-lockup span {
-    display: none;
-  }
-  .brand-lockup,
-  nav a {
-    justify-content: center;
-  }
-}
+.admin-account { margin-block-start:var(--space-16); }
 @media (max-width: 767px) {
   .shell {
     grid-template-columns: 100%;
-    grid-template-rows: minmax(0, 1fr) var(--layout-rail-mobile-bottom);
+    grid-template-rows: auto minmax(0, 1fr);
   }
   aside {
-    grid-row: 2;
-    flex-direction: row;
-    padding: var(--space-8);
-    border: 0;
-    border-top: 1px solid var(--color-border-side);
-  }
-  .brand-lockup {
-    display: none;
+    display:grid;grid-template-columns:minmax(0,1fr) auto;
+    padding:var(--space-8);
   }
   nav {
-    flex: 1;
+    grid-column:1/-1;grid-row:2;
     flex-direction: row;
+    flex-wrap:wrap;
   }
   nav a {
-    flex: 1;
+    width:auto;padding:0 var(--space-6);
   }
-  nav a {
-    padding: 0;
-    min-width: 36px;
-  }
+  .admin-account { grid-column:2;grid-row:1;margin:0;min-width:0; }
 }
 </style>

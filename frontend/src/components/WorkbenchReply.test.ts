@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import type { components } from '../api/generated'
 import { useAuth } from '../stores/auth'
+import { beginSession, endSession } from '../stores/sessionState'
 import WorkbenchReply from './WorkbenchReply.vue'
 import { conversationDetail } from '../api/conversation'
 
@@ -124,7 +125,7 @@ const result = {
 let view: VueWrapper
 
 async function open(
-  options: { questionId?: number; useMockConversationPages?: boolean; detail?: Schemas['WorkbenchDetail'] } = {},
+  options: { questionId?: number; compact?: boolean; useMockConversationPages?: boolean; detail?: Schemas['WorkbenchDetail'] } = {},
   replyDrafts = new Map(),
 ) {
   const pinia = createPinia()
@@ -374,6 +375,27 @@ describe('WorkbenchReply', () => {
       { targetConversationId: 5, questionId: 20, content: '先写好再选择会话' },
       'reply-key-test',
     )
+  })
+
+  it('restores the compact reply target and its draft only while the target is writable', async () => {
+    beginSession(user.id, user.role, true)
+    try {
+      await open({ questionId: 20, compact: true })
+      await view.get('select[aria-label="回复到"]').setValue('5')
+      await view.get('textarea').setValue('发送给手选会话的草稿')
+      view.unmount()
+      await open({ questionId: 20, compact: true })
+      expect(view.get('select[aria-label="回复到"]').element).toHaveProperty('value', '5')
+      expect(view.get('textarea').element).toHaveProperty('value', '发送给手选会话的草稿')
+      view.unmount()
+      conversations.mockResolvedValue({ items: [conversation], page: 1, pageSize: 100, total: 1 })
+      await open({ questionId: 20, compact: true, useMockConversationPages: true })
+      expect(view.get('select[aria-label="回复到"]').element).toHaveProperty('value', '')
+      expect(view.get('textarea').element).toHaveProperty('value', '')
+      expect(view.get('button[type=submit]').attributes('disabled')).toBeDefined()
+    } finally {
+      endSession()
+    }
   })
 
   it('keeps ordinary event messages unbound and omits questionId after manual selection', async () => {

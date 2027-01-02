@@ -1,5 +1,5 @@
 import type { components, operations } from './generated'
-import { authHeaders, isRecord, request } from './client'
+import { ApiError, authHeaders, isRecord, request } from './client'
 
 type Schemas = components['schemas']
 
@@ -26,6 +26,7 @@ export type CandidatePage = {
   items: AgentCandidate[]
 }
 export type EventOverview = Schemas['EventOverview']
+export type AnswerItem = Schemas['AnswerItem']
 
 function isSafeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value)
@@ -230,6 +231,18 @@ type TraceEnvelope = {
   payload: Record<string, unknown>
 }
 
+function isAnswerItem(value: unknown): value is AnswerItem {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['event', 'sources'])) return false
+  const event = value.event
+  if (!isRecord(event) || !hasOnlyKeys(event, ['type', 'id', 'code']) ||
+    event.type !== 'EVENT' || !isPositiveInteger(event.id) || !isString(event.code) ||
+    !event.code.trim() || !Array.isArray(value.sources) || !value.sources.length) return false
+  return value.sources.every(source => isRecord(source) && hasOnlyKeys(source, ['ref', 'label']) &&
+    isString(source.label) && Boolean(source.label.trim()) && isToolReference(source.ref) &&
+    (source.ref.eventId === undefined || source.ref.eventId === event.id) &&
+    (source.ref.type !== 'EVENT' || source.ref.id === event.id))
+}
+
 function isTraceEnvelope(value: unknown, type: string): value is TraceEnvelope {
   return (
     isRecord(value) &&
@@ -360,18 +373,52 @@ export function isAgentTraceEvent(value: unknown): value is AgentTraceEvent {
     case 'run_finished': {
       return (
         isTraceEnvelope(value, value.type) &&
-        hasOnlyKeys(value.payload, ['status', 'messageId', 'errorCode']) &&
+        hasOnlyKeys(value.payload, ['status', 'messageId', 'errorCode', 'answerItems']) &&
         (value.payload.status === 'SUCCEEDED' ||
           value.payload.status === 'FAILED' ||
           value.payload.status === 'CANCELLED' ||
           value.payload.status === 'TIMEOUT') &&
         (value.payload.messageId === undefined || isPositiveInteger(value.payload.messageId)) &&
-        (value.payload.errorCode === undefined || isErrorCode(value.payload.errorCode))
+        (value.payload.errorCode === undefined || isErrorCode(value.payload.errorCode)) &&
+        (value.payload.answerItems === undefined || (
+          value.payload.status === 'SUCCEEDED' && Array.isArray(value.payload.answerItems) &&
+          value.payload.answerItems.every(isAnswerItem)
+        ))
       )
     }
     default:
       return false
   }
+}
+
+/** Preserve the terminal frame and its sequence when only the optional selection is invalid. */
+export function readAgentTraceEvent(value: unknown): AgentTraceEvent | undefined {
+  if (isAgentTraceEvent(value)) return value
+  if (!isRecord(value) || value.type !== 'run_finished' || !isRecord(value.payload) ||
+    !Object.prototype.hasOwnProperty.call(value.payload, 'answerItems')) return undefined
+  const payload = { ...value.payload }
+  delete payload.answerItems
+  const legacy = { ...value, payload }
+  return isAgentTraceEvent(legacy) ? legacy : undefined
+}
+
+export function finalAnswerItems(detail: AgentRunDetail): AnswerItem[] | undefined {
+  if (detail.run.status !== 'SUCCEEDED') return undefined
+  const terminal = detail.traceEvents
+    .filter((event): event is Schemas['RunFinishedEvent'] =>
+      event.type === 'run_finished' && event.runId === detail.run.id)
+    .sort((a, b) => b.seq - a.seq)[0]
+  if (terminal?.payload.status !== 'SUCCEEDED' || terminal.payload.answerItems === undefined) return undefined
+  const picked = new Map<number, AnswerItem>()
+  for (const { event, sources } of terminal.payload.answerItems) {
+    const item = picked.get(event.id) ?? { event, sources: [] }
+    for (const source of sources) {
+      if (!item.sources.some(({ ref }) => ref.type === source.ref.type && ref.id === source.ref.id))
+        item.sources.push(source)
+    }
+    picked.set(event.id, item)
+  }
+  return [...picked.values()]
 }
 
 export function isAgentSessionPage(value: unknown): value is AgentSessionPage {
@@ -573,16 +620,21 @@ export function start(
   )
 }
 
-export function run(token: string, id: number, signal?: AbortSignal): Promise<AgentRunDetail> {
-  return request<AgentRunDetail>(
+export async function run(token: string, id: number, signal?: AbortSignal): Promise<AgentRunDetail> {
+  const raw = await request(
     {
       method: 'GET',
       url: `/agent/runs/${id}`,
       headers: authHeaders(token),
       signal,
     },
-    isAgentRunDetail,
+    isRecord,
   )
+  const detail = { ...raw, traceEvents: Array.isArray(raw.traceEvents)
+    ? raw.traceEvents.map(readAgentTraceEvent)
+    : raw.traceEvents }
+  if (!isAgentRunDetail(detail) || detail.run.id !== id) throw new ApiError(500)
+  return detail
 }
 
 export function cancel(token: string, runId: number, signal?: AbortSignal): Promise<AgentRunSummary> {

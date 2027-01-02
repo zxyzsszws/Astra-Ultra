@@ -49,7 +49,7 @@ for (const width of [1440,1024,390]) {
     await expect(chat).toBeVisible()
     if (width>=1024) {
       await expect(agent).toBeVisible()
-      await expect(separator).toHaveAttribute('aria-valuenow','42')
+      await expect(separator).toHaveAttribute('aria-valuenow',String(598 / 1440 * 100))
       const box=(await separator.boundingBox())!
       await page.mouse.move(box.x+4,box.y+200)
       await page.mouse.down()

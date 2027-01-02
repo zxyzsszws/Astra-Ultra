@@ -126,13 +126,20 @@ function conversationLabel(conversation: ConversationSummary): string {
     : `${conversation.name}（单聊）`
 }
 
+function detailStatePrefix(detail: WorkbenchDetail): string {
+  return detail.itemType === 'question' ? `question:${detail.itemId}:` : `event:${detail.eventId ?? detail.itemId}:`
+}
+
 function draftKey(
   question = selectedQuestionId.value,
   conversation = targetConversationId.value,
   detail = props.detail,
 ): string {
-  const prefix = detail.itemType === 'question' ? `question:${detail.itemId}:` : `event:${detail.eventId ?? detail.itemId}:`
-  return `${prefix}reply:${conversation ?? 'none'}:${question ?? 'none'}`
+  return `${detailStatePrefix(detail)}reply:${conversation ?? 'none'}:${question ?? 'none'}`
+}
+
+function selectedTargetKey(): string {
+  return `${detailStatePrefix(props.detail)}reply-target:${selectedQuestionId.value ?? 'none'}`
 }
 
 function snapshot(): DraftState {
@@ -277,6 +284,18 @@ function rememberDefaultConversation() {
   if (conversationById(targetConversationId.value)) return
 
   targetConversationId.value = undefined
+  if (props.compact) {
+    const storedTarget = readState<number | null | undefined>(selectedTargetKey(), undefined)
+    if (storedTarget !== undefined) {
+      if (storedTarget !== null && conversationById(storedTarget)) {
+        targetConversationId.value = storedTarget
+        questionNotice.value = ''
+      } else {
+        questionNotice.value = '请选择可发送的回复会话。'
+      }
+      return
+    }
+  }
   const question = selectedQuestion.value
   const sourceId = sourceConversationId(question)
   if (sourceId !== undefined && conversationById(sourceId)) {
@@ -391,6 +410,7 @@ function onConversationChange(event: Event) {
       targetConversationId.value === undefined && next !== undefined && content.value.length > 0 ? content.value : undefined
   }
   targetConversationId.value = next
+  if (props.compact) writeState(selectedTargetKey(), next ?? null)
   questionNotice.value = ''
 }
 
@@ -822,6 +842,18 @@ textarea:focus {
   border-color: var(--color-border-focus);
   box-shadow: 0 0 0 var(--size-focus-ring) var(--color-focus-ring);
   outline: none;
+}
+.workbench-reply:has(textarea:focus) {
+  border-color: var(--workspace-editor-focus);
+  box-shadow: var(--workspace-editor-ring);
+}
+.workbench-reply textarea,
+.workbench-reply textarea:focus-visible,
+.workbench-reply textarea:focus {
+  outline: none;
+  box-shadow: none;
+  border: 0;
+  background: transparent;
 }
 button:disabled,
 select:disabled,

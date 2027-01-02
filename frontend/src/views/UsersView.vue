@@ -24,13 +24,15 @@ const search = ref('')
 const q = ref('')
 const roleFilter = ref<Role | ''>('')
 const statusFilter = ref<S['AccountStatus'] | ''>('')
-const filtered = computed(() => Boolean(q.value || roleFilter.value || statusFilter.value))
+const departmentFilter = ref<number | ''>('')
+const departmentOptions = computed(() => result.value?.departmentOptions)
+const filtered = computed(() => Boolean(q.value || roleFilter.value || statusFilter.value || departmentFilter.value))
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 const dialog = ref<HTMLDialogElement>()
 const chosen = shallowRef<User>()
-const action = ref<'status' | 'role'>('role')
+const action = ref<'status' | 'role' | 'view'>('role')
 const newRole = ref<Role>('FRONTLINE')
 const saving = ref(false)
 const checking = ref(false)
@@ -42,9 +44,6 @@ const pages = computed(() =>
   result.value ? Math.max(1, Math.ceil(result.value.total / result.value.pageSize)) : 1,
 )
 const page = computed(() => result.value?.page ?? 1)
-const distribution = computed(() =>
-  Object.entries(roleNames).map(([key, label]) => label + ' ' + (stats.value?.roleCounts[key] ?? 0)),
-)
 let request: AbortController | undefined
 let check: AbortController | undefined
 const lifetime = new AbortController()
@@ -77,12 +76,14 @@ async function load(number = 1) {
         page: number,
         pageSize: 20,
         q: q.value || undefined,
+        departmentId: departmentOptions.value ? departmentFilter.value || undefined : undefined,
         role: roleFilter.value || undefined,
         status: statusFilter.value || undefined,
       },
       controller.signal,
     )
     if (controller.signal.aborted || token !== auth.token) return
+    if (!data.departmentOptions) departmentFilter.value = ''
     const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize))
     if (number > lastPage && !data.items.length) {
       await load(lastPage)
@@ -105,6 +106,7 @@ function submit() {
   void load()
 }
 function resetFilters() {
+  departmentFilter.value = ''
   roleFilter.value = ''
   statusFilter.value = ''
   search.value = ''
@@ -161,7 +163,7 @@ async function checkAdmins(user: User) {
     if (!controller.signal.aborted) checking.value = false
   }
 }
-async function open(user: User, mode: 'status' | 'role') {
+async function open(user: User, mode: 'status' | 'role' | 'view') {
   if (saving.value || busy.value || chosen.value) return
   if (mode === 'status' && user.status === 'ACTIVE' && !canDisable(user)) return
   const active = document.activeElement
@@ -180,11 +182,11 @@ async function open(user: User, mode: 'status' | 'role') {
   dialog.value?.showModal?.()
   await nextTick()
   dialog.value?.querySelector<HTMLButtonElement>('footer .secondary')?.focus()
-  await checkAdmins(user)
+  if (mode !== 'view') await checkAdmins(user)
 }
 async function save() {
   const user = chosen.value
-  if (!user || blocked.value) return
+  if (!user || blocked.value || action.value === 'view') return
   if (action.value === 'status' && user.status === 'ACTIVE' && !canDisable(user)) return
   const enabling = action.value === 'status' && user.status === 'DISABLED'
   const payload =
@@ -230,9 +232,6 @@ async function save() {
   <section class="users" aria-labelledby="users-heading">
     <header>
       <h2 id="users-heading">用户与权限</h2>
-      <p>
-        管理账号状态与角色。停用后账号即刻无法登录与发送消息，历史记录仍按权限保留。所有变更记入审计日志。
-      </p>
     </header>
     <div v-if="stats" class="stats" aria-label="全部账号统计">
       <div>
@@ -245,10 +244,7 @@ async function save() {
         停用账号<strong>{{ stats.disabled }}</strong>
       </div>
       <div>
-        角色分布
-        <strong
-          ><span v-for="item in distribution" :key="item">{{ item }}</span></strong
-        >
+        系统管理员<strong>{{ stats.roleCounts.ADMIN ?? 0 }}</strong>
       </div>
     </div>
     <div class="card" :aria-busy="busy">
@@ -261,6 +257,10 @@ async function save() {
             maxlength="100"
             placeholder="搜索账号、姓名、部门或岗位"
         /></label>
+        <select v-model="departmentFilter" aria-label="按部门筛选" :disabled="!departmentOptions" @change="submit">
+          <option value="">{{ departmentOptions ? '全部部门' : '当前服务暂不支持部门筛选' }}</option>
+          <option v-for="department in departmentOptions" :key="department.id" :value="department.id">{{ department.name }}</option>
+        </select>
         <select v-model="roleFilter" aria-label="按角色筛选" @change="submit">
           <option value="">全部角色</option>
           <option v-for="(label, role) in roleNames" :key="role" :value="role">{{ label }}</option>
@@ -329,6 +329,7 @@ async function save() {
               </td>
               <td class="operation-cell">
                 <div class="operation-actions">
+                  <button type="button" :disabled="saving" :aria-label="'查看账号 ' + user.account" @click="open(user, 'view')">查看</button>
                   <button type="button" :disabled="saving" @click="open(user, 'role')">修改角色</button>
                   <small
                     v-if="user.builtin && user.status === 'ACTIVE'"
@@ -357,7 +358,7 @@ async function save() {
         </table>
       </div>
       <footer v-if="result">
-        <small>系统管理员账号不参与业务会话与工作台。</small>
+        <small>共 {{ result.total }} 个账号</small>
         <button class="secondary" type="button" :disabled="busy || page === 1" @click="load(page - 1)">
           上一页
         </button>
@@ -374,7 +375,18 @@ async function save() {
       aria-labelledby="change-title"
       @cancel.prevent="close"
     >
-      <template v-if="action === 'status'">
+      <template v-if="action === 'view'">
+        <h2 id="change-title">账号详情</h2>
+        <p><strong>{{ chosen.name }} · {{ chosen.account }}</strong></p>
+        <dl class="account-details">
+          <dt>部门与岗位</dt><dd>{{ chosen.departmentName }} · {{ chosen.position }}</dd>
+          <dt>角色</dt><dd>{{ roleNames[chosen.role] }}</dd>
+          <dt>直属主管</dt><dd>{{ chosen.leaderName || '—' }}</dd>
+          <dt>状态</dt><dd>{{ chosen.status === 'ACTIVE' ? '已启用' : '已停用' }}</dd>
+        </dl>
+        <p v-if="chosen.builtin">内置账号 · 不可停用</p>
+      </template>
+      <template v-else-if="action === 'status'">
         <h2 id="change-title">停用账号「{{ chosen.name }}」？</h2>
         <p>停用后该账号将立即无法登录和发送消息，历史记录仍按权限保留。此操作会记入审计日志。</p>
       </template>
@@ -400,8 +412,9 @@ async function save() {
         至少保留一个系统管理员账号，无法移除最后一个系统管理员。
       </p>
       <footer>
-        <button class="secondary" type="button" autofocus :disabled="saving" @click="close">取消</button>
+        <button class="secondary" type="button" autofocus :disabled="saving" @click="close">{{ action === 'view' ? '关闭' : '取消' }}</button>
         <button
+          v-if="action !== 'view'"
           class="primary"
           type="button"
           :class="{ disable: action === 'status' }"
@@ -421,6 +434,8 @@ async function save() {
   grid-template-columns: minmax(0, 1fr);
   padding: 14px 0;
 }
+.account-details { display:grid;grid-template-columns:auto 1fr;gap:var(--space-8) var(--space-16); }
+.account-details dd { margin:0; }
 header {
   padding: 0 4px;
 }
@@ -506,13 +521,14 @@ form small {
   margin-left: auto;
 }
 form select {
-  height: 38px;
-  padding: 0 8px;
+  height: var(--workspace-admin-input-height);
+  max-width: 100%;
+  padding: 0 var(--workspace-admin-input-inset);
   color: var(--color-text-primary);
   background: var(--color-bg-card);
   border: 1px solid var(--color-border-default);
-  border-radius: 9px;
-  font-size: 13px;
+  border-radius: var(--workspace-admin-input-radius);
+  font-size: var(--workspace-admin-input-size);
 }
 form label {
   background: var(--color-bg-search);
@@ -530,11 +546,11 @@ form input {
   background: transparent;
   min-width: 0;
   flex: 1;
-  height: 36px;
+  height: calc(var(--workspace-admin-input-height) - 2px);
   outline: none;
   box-shadow: none;
   border: none;
-  font-size: 13px;
+  font-size: var(--workspace-admin-input-size);
   color: var(--color-text-primary);
 }
 .scroll {

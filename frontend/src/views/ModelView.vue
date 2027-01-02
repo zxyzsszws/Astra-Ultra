@@ -518,7 +518,6 @@ onBeforeUnmount(() => {
     <header class="model-header">
       <div>
         <h1>模型配置</h1>
-        <p>配置 OpenAI 兼容的大模型服务与生成参数。配置仅在服务端生效，API Key 不会回传明文。</p>
       </div>
       <p class="model-meta" data-testid="model-meta">{{ metaText }}</p>
     </header>
@@ -546,8 +545,7 @@ onBeforeUnmount(() => {
           <div class="card-title">
             <span class="card-icon"><AppIcon name="cpu" /></span>
             <div>
-              <h2>模型服务（OpenAI 兼容）</h2>
-              <p>兼容 OpenAI Chat Completions 协议；Agent 运行时读取此处保存的配置。</p>
+              <h2>模型服务</h2>
             </div>
           </div>
           <span class="status-pill" :class="statusClass" data-testid="model-status" role="status">
@@ -657,7 +655,6 @@ onBeforeUnmount(() => {
             <span class="card-icon"><AppIcon name="spark" /></span>
             <div>
               <h2>生成参数</h2>
-              <p>控制模型输出风格与资源上限；修改后保存生效。</p>
             </div>
           </div>
         </header>
@@ -791,6 +788,13 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-20);
   line-height: 1.3;
 }
+.model-content {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-16);
+}
+.model-content > :is(.model-actions,.save-error) { grid-column: 1 / -1; }
+.model-content .model-card { margin-bottom: 0; }
 .model-header p {
   margin-top: var(--space-6);
   color: var(--color-text-tertiary);
@@ -973,7 +977,7 @@ onBeforeUnmount(() => {
 .result-failed { color: var(--tone-danger-fg); background: var(--tone-danger-bg); }
 .generation-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-16) var(--space-14);
 }
 .save-error {
@@ -1071,9 +1075,9 @@ onBeforeUnmount(() => {
   .form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .field-wide { grid-column: span 4; }
   .field-half { grid-column: span 2; }
-  .generation-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 700px) {
+  .model-content { grid-template-columns: minmax(0, 1fr); }
   .model-header { display: block; }
   .model-meta { margin-top: var(--space-8) !important; white-space: normal; }
   .form-grid,

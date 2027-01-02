@@ -129,7 +129,8 @@ beforeEach(() => {
 afterEach(() => view?.unmount())
 it('selects the visible issue, opens only visible sources and preserves search context', async () => {
   const router = await open()
-  expect(view.get('[data-question-id="7"]').classes()).toContain('selected')
+  expect(view.get('[data-question-id="7"]').classes()).not.toContain('selected')
+  expect(view.text()).not.toContain('发送普通消息')
   expect(view.find('[data-reply]').exists()).toBe(false)
   expect(view.text()).toContain('勘察完成')
   expect(view.text()).not.toContain('999')
@@ -163,7 +164,7 @@ it('renders a standalone question without requiring an event', async () => {
   })
   await open('/work/question/7')
   expect(view.text()).toContain(row.questionText)
-  expect(view.get('[data-question-id="7"]').classes()).toContain('selected')
+  expect(view.find('[data-question-id="7"] .discussion').exists()).toBe(true)
 })
 it('does not issue requests for unsafe numeric IDs', async () => {
   await open('/work/event/99999999999999999999')
@@ -171,7 +172,7 @@ it('does not issue requests for unsafe numeric IDs', async () => {
   expect(view.text()).toContain('无法查看')
 })
 
-it('renders all four tabs, expands every matched question, and highlights matched tasks', async () => {
+it('renders all four tabs and locates matched rows without highlighting them', async () => {
   get.mockResolvedValueOnce(itemWithMatches)
   const router = await open('/work/event/11?questions=7,8&tasks=31,32')
 
@@ -184,17 +185,18 @@ it('renders all four tabs, expands every matched question, and highlights matche
   expect(router.currentRoute.value.query.tab).toBe('tasks')
   expect(view.get('#detail-panel-tasks [data-task-id="31"]').attributes('aria-current')).toBe('true')
   expect(view.get('#detail-panel-tasks [data-task-id="32"]').attributes('aria-current')).toBe('true')
+  expect(view.get('#detail-panel-tasks [data-task-id="31"]').classes()).not.toContain('matched')
 })
 
 it('defaults the first question open and mounts reply only after its inline action', async () => {
   get.mockResolvedValueOnce(itemWithMatches)
   await open('/work/event/11')
 
-  expect(view.find('[data-question-id="7"] .discussion').exists()).toBe(true)
-  expect(view.find('[data-question-id="8"] .discussion').exists()).toBe(false)
+  expect(view.find('[data-question-id="7"] .discussion').exists()).toBe(false)
+  expect(view.find('[data-question-id="8"] .discussion').exists()).toBe(true)
   expect(view.find('[data-reply]').exists()).toBe(false)
-  await view.get('[data-question-id="7"] .reply-open').trigger('click')
-  expect(view.get('[data-reply]').text()).toBe('7')
+  await view.get('[data-question-id="8"] .reply-open').trigger('click')
+  expect(view.get('[data-reply]').text()).toBe('8')
   await view.get('button[aria-label="关闭就地回复"]').trigger('click')
   expect(view.find('[data-reply]').exists()).toBe(false)
 })
@@ -202,7 +204,8 @@ it('defaults the first question open and mounts reply only after its inline acti
 it('opens the source message through the ordinary messages route with a return path', async () => {
   get.mockResolvedValueOnce(itemWithMatches)
   const router = await open('/work/event/11?questions=7')
-  await view.get('[data-question-id="8"] .timeline-time').trigger('click')
+  await view.get('[data-question-id="8"] .question-head').trigger('click')
+  await view.get('[data-question-id="8"] .question-evidence [data-source-anchor="8"]').trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.path).toBe('/messages')
   expect(router.currentRoute.value.query.messageId).toBe('8')

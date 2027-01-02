@@ -122,13 +122,11 @@ describe('SkillsView', () => {
     const dialog = view.get('[data-modal="skill-editor"]')
     await dialog.get('[data-action="save-skill"]').trigger('click')
     expect(dialog.text()).toContain('请输入 Skill 名称')
-    expect(dialog.text()).toContain('请至少选择 1 个 Tool')
+    expect(dialog.text()).toContain('请输入系统提示词模板')
     expect(apiMocks.createSkill).not.toHaveBeenCalled()
 
-    await dialog.get('#skill-name').setValue('新建技能')
-    await dialog.get('#skill-description').setValue('用于协作的技能')
+    await dialog.get('#skill-name').setValue('新')
     await dialog.get('#skill-promptTemplate').setValue('请根据工具结果给出结构化结论。')
-    await dialog.get('input[type="checkbox"]').setValue(true)
 
     let resolveSave: (value: Schemas['Skill']) => void = () => undefined
     apiMocks.createSkill.mockReturnValue(
@@ -140,6 +138,7 @@ describe('SkillsView', () => {
     await save.trigger('click')
     await save.trigger('click')
     expect(apiMocks.createSkill).toHaveBeenCalledTimes(1)
+    expect(apiMocks.createSkill.mock.calls[0]).toContainEqual(expect.objectContaining({ name: '新', allowedTools: [] }))
     expect(save.attributes('disabled')).toBeDefined()
     resolveSave({ ...firstSkill, id: 9, name: '新建技能' })
     await flushPromises()

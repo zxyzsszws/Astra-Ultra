@@ -56,21 +56,38 @@ it('combines keyword, role and status on the first page and resets an empty filt
   await flushPromises()
   expect(list).toHaveBeenLastCalledWith(
     'synthetic',
-    { q: '周明', role: 'MANAGER', status: 'DISABLED', page: 1, pageSize: 20 },
+    { q: '周明', role: 'MANAGER', status: 'DISABLED', departmentId: undefined, page: 1, pageSize: 20 },
     expect.any(AbortSignal),
   )
   await view.get('.state button').trigger('click')
   await flushPromises()
   expect(list).toHaveBeenLastCalledWith(
     'synthetic',
-    { q: undefined, role: undefined, status: undefined, page: 1, pageSize: 20 },
+    { q: undefined, role: undefined, status: undefined, departmentId: undefined, page: 1, pageSize: 20 },
+    expect.any(AbortSignal),
+  )
+  expect(view.get('tbody').text()).toContain('周明')
+})
+
+it('enables department filtering only when options are supplied and sends the combined query to the service', async () => {
+  const selector = view.get('select[aria-label="按部门筛选"]')
+  expect(selector.attributes('disabled')).toBeDefined()
+  list.mockResolvedValue({ ...page, departmentOptions: [{ id: 2, name: '传输维护中心' }] })
+  await view.get('select[aria-label="按角色筛选"]').setValue('MANAGER')
+  await flushPromises()
+  expect(selector.attributes('disabled')).toBeUndefined()
+  await selector.setValue(2)
+  await flushPromises()
+  expect(list).toHaveBeenLastCalledWith(
+    'synthetic',
+    expect.objectContaining({ departmentId: 2, role: 'MANAGER', page: 1 }),
     expect.any(AbortSignal),
   )
   expect(view.get('tbody').text()).toContain('周明')
 })
 
 it('blocks removal of the last enabled administrator even if the role distribution says two', async () => {
-  await view.get('tbody button').trigger('click')
+  await view.findAll('tbody button').find(button => button.text() === '修改角色')!.trigger('click')
   await flushPromises()
   await view.get('input[value="OPS"]').setValue(true)
   expect(list).toHaveBeenLastCalledWith(
@@ -84,7 +101,7 @@ it('blocks removal of the last enabled administrator even if the role distributi
 })
 it('fails closed on a failed admin check and permits a deliberate retry', async () => {
   list.mockRejectedValueOnce(new Error('network'))
-  await view.get('tbody button').trigger('click')
+  await view.findAll('tbody button').find(button => button.text() === '修改角色')!.trigger('click')
   await flushPromises()
   await view.get('input[value="OPS"]').setValue(true)
   expect(view.get('dialog .primary').attributes('disabled')).toBeDefined()

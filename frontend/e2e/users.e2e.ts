@@ -119,7 +119,7 @@ for (const width of [1440, 1024]) {
       )
       .toBe(true)
     await snap('list')
-    await expect(page.locator('.stats strong span')).toHaveCount(4)
+    await expect(page.locator('.stats strong')).toHaveCount(4)
     if (width === 1024) {
       await expect(page.getByText(/横向滚动查看更多列/)).toBeVisible()
       const account = row(1).locator('.account-cell')

@@ -35,7 +35,7 @@ const source = {
   sentAt: at,
 } satisfies S['Message']
 
-test('detail tabs, multi-match expansion, source location, ordinary reply and retry', async ({ page }) => {
+test('detail tabs, multi-match expansion, source location, question reply and retry', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const keys: string[] = []
   let replyAttempts = 0
@@ -134,7 +134,7 @@ test('detail tabs, multi-match expansion, source location, ordinary reply and re
   await expect(page.locator('[data-task-id="32"]')).toHaveAttribute('aria-current', 'true')
 
   await page.getByRole('tab', { name: /问题单/ }).click()
-  await page.locator('[data-question-id="7"] .timeline-time').first().click()
+  await page.locator('[data-question-id="7"] [data-source-anchor="803"]').first().click()
   await expect(page).toHaveURL(/\/messages\?.*messageId=803.*from=/)
   await page.goto('/work/event/11?questions=7,8&tasks=31,32')
   await expect(page.getByRole('tab', { name: /问题单/ })).toBeVisible()
@@ -149,20 +149,7 @@ test('detail tabs, multi-match expansion, source location, ordinary reply and re
   expect(keys[0]).toBe(keys[1])
 
   await page.getByRole('button', { name: '关闭就地回复' }).click()
-  await page.getByRole('button', { name: '发送普通消息' }).click()
-  const ordinaryTarget = page.locator('select[aria-label="回复到"]')
-  const ordinaryButton = page.getByRole('button', { name: '发送回复' })
-  await expect(ordinaryTarget).toHaveValue('')
-  await editor.fill('这是普通消息。')
-  await expect(ordinaryButton).toBeDisabled()
-  await ordinaryButton.evaluate((element) => (element as HTMLButtonElement).click())
-  await editor.press('Control+Enter')
+  await expect(page.getByRole('button', { name: '发送普通消息' })).toHaveCount(0)
   expect(ordinaryMessages).toEqual([])
-  await ordinaryTarget.selectOption('4')
-  await editor.fill('这是普通消息。')
-  await expect(ordinaryButton).toBeEnabled()
-  await ordinaryButton.click()
-  await expect(page.getByText(/已发送到/)).toBeVisible()
-  expect(ordinaryMessages).toEqual(['这是普通消息。'])
   expect(errors).toEqual([])
 })

@@ -32,9 +32,18 @@ const detail = {
 } satisfies S['WorkbenchDetail']
 const run = { id:12, sessionId:9, status:'SUCCEEDED', startedAt:at, endedAt:at } satisfies S['AgentRunSummary']
 const answer = '备件编号已核对，可以更换。周宁问了恢复时间，建议等复测结果出来后再确认。'
-function events(summary:boolean):S['AgentTraceEvent'][] {
+function events(summary:boolean, single:boolean, long:boolean):S['AgentTraceEvent'][] {
   const trace = {runId:12,createdAt:at}
-  const refs = [{type:'EVENT',id:11,code:'YS-1102'},{type:'QUESTION',id:9,eventId:11,code:'Q0009'},{type:'EVENT',id:12,code:'YS-1103'}] satisfies S['ToolReference'][]
+  const refs: S['ToolReference'][] = Array.from({length:7},(_,index)=>({
+    type:'EVENT',id:11+index,code:'YS-'+(1102+index),
+  }))
+  const answerItems = refs.slice(0,single?1:2).map((event,index)=>({
+    event,
+    sources:[{ref:event,label:index===0?primary.title:secondary.title}],
+  }))
+  const records: S['AgentTraceEvent'][] = long ? Array.from({length:12},(_,index)=>({
+    ...trace,seq:5+index,type:'status',payload:{status:'已核对现场记录 '+(index+1)},
+  })) : []
   return [
     {...trace,seq:1,type:'run_started',payload:{runId:12,sessionId:9}},
     {...trace,seq:2,type:'tool_call',payload:{toolCallId:1,toolName:summary?'summarize_conversation':'query_workbench',readOnly:true,argumentsSummary:'所选范围'}},
@@ -42,8 +51,9 @@ function events(summary:boolean):S['AgentTraceEvent'][] {
     {...trace,seq:4,type:'tool_result',payload:summary
       ? {toolCallId:1,toolName:'summarize_conversation',status:'SUCCEEDED',resultSummary:'部分完成',coverage:{scope:'DATE_RANGE',state:'PARTIAL',readCount:10,processedCount:6,reason:'部分批次未完成'}}
       : {toolCallId:1,toolName:'query_workbench',status:'SUCCEEDED',resultSummary:'查询成功',refs}},
-    {...trace,seq:5,type:'text',payload:{text:answer,messageId:102}},
-    {...trace,seq:6,type:'run_finished',payload:{status:'SUCCEEDED',messageId:102}},
+    ...records,
+    {...trace,seq:5+records.length,type:'text',payload:{text:long?Array(25).fill(answer).join('\n\n'):answer,messageId:102}},
+    {...trace,seq:6+records.length,type:'run_finished',payload:{status:'SUCCEEDED',messageId:102,...(summary?{}:{answerItems})}},
   ]
 }
 async function setup(page:Page,width:number,single=false) {
@@ -68,8 +78,8 @@ async function setup(page:Page,width:number,single=false) {
       return ok({sessionId:9,runId:12,userMessageId:101})
     }
     if(path==='/agent/sessions/9') return ok({session,runs:[run],nextBeforeMessageId:null,messages:[{id:101,role:'USER',sessionId:9,runId:12,createdAt:at,...writes[0]}]})
-    const traceEvents=events(writes[0]?.content.includes('摘要范围') ?? false)
-    if(single) for(const event of traceEvents) if(event.type==='tool_result') event.payload.refs=event.payload.refs?.slice(0,1)
+    const prompt = writes[0]?.content ?? ''
+    const traceEvents=events(prompt.includes('摘要范围'),single,prompt.includes('执行过程回归'))
     if(path==='/agent/runs/12') return ok({run,traceEvents,toolCalls:[]})
     if(path==='/agent/runs/12/stream') return route.fulfill({contentType:'text/event-stream',body:traceEvents.map(e=>'id: '+e.seq+'\nevent: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join('')})
     if(path==='/chat/stream') return route.fulfill({contentType:'text/event-stream',body:': connected\n\n'})
@@ -205,11 +215,12 @@ for(const width of [1440,1024,390]){
     await editor.press('Enter')
     await panel.getByText('在右侧打开事件').click()
     const first=page.locator('[data-question-id="7"]')
+    if((await first.locator('.question-head').getAttribute('aria-expanded'))==='false') await first.locator('.question-head').click()
     await expect(first.locator('.question-head')).toHaveAttribute('aria-expanded','true')
     await expect(first).toContainText('备件编号与现场铭牌一致，可以用这只备件。')
     await expect(page.getByLabel('回复内容')).toHaveCount(0)
     await snap(page,'04-detail')
-    await first.locator('.timeline-time').first().click()
+    await first.locator('[data-source-anchor="803"]').click()
     await expect(page.locator('.anchor').filter({hasText:anchor.content})).toBeVisible()
     const back=page.getByText('返回事件',{exact:true})
     await expect(back).toBeVisible()
@@ -218,7 +229,7 @@ for(const width of [1440,1024,390]){
     await expect(first.locator('.question-head')).toBeVisible()
     if((await first.locator('.question-head').getAttribute('aria-expanded'))==='true') await first.locator('.question-head').click()
     const last=page.locator('[data-question-id="9"]')
-    await last.locator('.question-head').click()
+    if((await last.locator('.question-head').getAttribute('aria-expanded'))==='false') await last.locator('.question-head').click()
     await last.locator('.reply-open').click()
     const replyEditor=last.getByLabel('回复内容')
     const replyButton=last.getByRole('button',{name:'发送回复',exact:true})
@@ -244,6 +255,41 @@ for(const width of [1440,1024,390]){
     expect(errors).toEqual([])
   })
 }
+
+test('long Agent trace, 828px column and scroll controls at 2000px', async ({page})=>{
+  const {panel,editor}=await setup(page,2000)
+  await page.getByRole('button',{name:'收起右栏'}).click()
+  await editor.fill('执行过程回归')
+  await editor.press('Enter')
+  const cards = panel.locator('.event-cards article')
+  await expect(cards).toHaveCount(2)
+  const trace = panel.getByRole('region',{name:'执行过程'})
+  const toggle = trace.getByRole('button')
+  await expect(toggle).toHaveAttribute('aria-expanded','false')
+  await expect(toggle.locator('svg')).toHaveCount(1)
+  await toggle.press('Enter')
+  const list = trace.getByRole('list')
+  await expect(list.locator('time')).toHaveCount(0)
+  expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true)
+  expect(Math.round((await panel.locator('.turn').last().boundingBox())!.width)).toBe(828)
+  expect(Math.round((await panel.locator('.editor').boundingBox())!.width)).toBe(828)
+  await snap(page,'14a-long-trace')
+  await toggle.press('Enter')
+  await expect(list).toHaveCount(0)
+  await panel.locator('.timeline').evaluate(el=>{el.scrollTop=0})
+  const bottom = panel.getByRole('button',{name:/回到底部/})
+  await expect(bottom).toBeVisible()
+  for(const control of [bottom,panel.getByRole('button',{name:'新对话'})]){
+    expect(await control.evaluate(el=>{
+      const {x,y,width,height}=el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(x+width/2,y+height/2))
+    })).toBe(true)
+  }
+  await snap(page,'45-scroll-controls')
+  await bottom.click()
+  await expect(bottom).toHaveCount(0)
+  await snap(page,'12-selected-events')
+})
 
 for (const scenario of [
   { name: 'no source', ids: [], other: 4, permission: true, preselect: false },

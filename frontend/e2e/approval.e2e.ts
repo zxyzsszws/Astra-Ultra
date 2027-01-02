@@ -209,6 +209,7 @@ test('restores an editable task approval, submits final arguments, and distingui
   // keeping the transient editable card mounted.
   await expect(panel).toContainText('已创建复测任务。')
   await expect(panel).toContainText('确认时已修改任务说明')
+  await panel.getByRole('button', { name: '查看来源（1）' }).click()
   await expect(panel.getByRole('button', { name: '[1] TASK-031' })).toBeVisible()
   await expect(panel.locator('[data-action="confirm-final-approval"]')).toHaveCount(0)
   expect(state.pendingReads).toBeGreaterThan(0)
