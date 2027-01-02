@@ -27,6 +27,7 @@ const icons = {
   lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
   search: 'M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0M15 15l6 6',
   arrow: 'M5 12h14m-6-6 6 6-6 6',
+  reply: 'M9 10H5m0 0 4-4m-4 4 4 4m0-4h5a5 5 0 0 1 5 5v3',
   refresh: 'M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6m-5 4a8 8 0 0 0 14 3l3-3m0 6v-6h-6',
 }
 defineProps<{ name: keyof typeof icons }>()

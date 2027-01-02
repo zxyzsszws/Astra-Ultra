@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { readState, writeState } from './sessionState'
 
-export const defaultRatio = 42
+export const defaultRatio = 598 / 1440 * 100
 export const tabLimit = 10
 export const pages = [
   { key: 'work', title: '工作台', icon: 'work', hint: '查看与我相关的事件、问题和任务' },

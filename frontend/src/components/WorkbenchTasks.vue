@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { isCalendarDate } from '../utils/calendarDate'
+import dayjs from 'dayjs'
 import { computed, nextTick, ref, watch } from 'vue'
 import { ApiError } from '../api/client'
 import type { components } from '../api/generated'
@@ -221,14 +222,15 @@ async function removeExistingTodo(task: Task) {
         v-for="task in visibleTasks"
         :key="task.id"
         class="task-row"
-        :class="{ completed: task.status === 'COMPLETED', matched: targetIds?.includes(task.id) || targetId === task.id }"
+        :class="{ completed: task.status === 'COMPLETED' }"
         :data-task-id="task.id"
         :aria-current="(targetIds?.includes(task.id) || targetId === task.id) ? 'true' : undefined"
       >
+        <div class="task-title"><p class="task-text">{{ task.text }}</p>
+          <span class="status" :data-status="task.status">{{ statusLabels[task.status] }}</span>
+        </div>
         <div class="task-topline">
           <span class="owner">{{ task.owner?.name ?? '待认领' }}</span>
-          <span class="status" :data-status="task.status">{{ statusLabels[task.status] }}</span>
-          <code>{{ task.code }}</code>
           <span v-if="task.dueText" class="due">期限 {{ task.dueText }}</span>
           <span class="source-list" aria-label="来源消息">
             <button
@@ -237,14 +239,14 @@ async function removeExistingTodo(task: Task) {
               type="button"
               class="source"
               :data-source-id="source.id"
+              :data-source-anchor="source.id"
               :title="source.code"
               @click="emit('source', source.id)"
             >
-              {{ source.code }}
+              {{ [source.conversationName, source.senderName, source.sentAt && dayjs(source.sentAt).format('HH:mm')].filter(Boolean).join(' · ') || '查看来源' }}
             </button>
           </span>
         </div>
-        <p class="task-text">{{ task.text }}</p>
 
         <div
           v-if="
@@ -346,17 +348,8 @@ async function removeExistingTodo(task: Task) {
 </template>
 
 <style scoped>
-.tasks {
-  padding: var(--space-16);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-semantic-card);
-  background: var(--color-bg-card);
-}
-.task-row[aria-current='true'] {
-  background: var(--color-brand-primary-soft);
-  box-shadow: inset 3px 0 0 var(--color-brand-primary);
-  padding-inline: var(--space-12);
-}
+.task-title { display:flex; justify-content:space-between; align-items:baseline; gap:var(--space-8); }
+.task-title .status { flex-shrink:0; }
 .tasks-header,
 .tasks-header > div,
 .mine-toggle,

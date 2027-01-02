@@ -1,31 +1,53 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
-import { agentApi, type AgentRunDetail, type EventOverview } from '../api/agent'
+import { agentApi, finalAnswerItems, type AgentRunDetail, type AnswerItem, type EventOverview } from '../api/agent'
+import type { components } from '../api/generated'
 import { useAuth } from '../stores/auth'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{ detail: AgentRunDetail }>()
-const emit = defineEmits<{ source: [ref: { type: 'EVENT'; id: number; code: string }, tab?: 'questions' | 'tasks', questionId?: number]; loaded: [] }>()
+const emit = defineEmits<{ source: [ref: components['schemas']['ToolReference'], tab?: 'questions' | 'tasks', questionId?: number]; loaded: [] }>()
 const auth = useAuth()
-// Never infer IDs from Markdown, a prompt or the model's tool arguments.
-const ids = computed(() => Array.from(new Set(props.detail.traceEvents.flatMap(event => {
-  if (event.type !== 'tool_result' || event.payload.status !== 'SUCCEEDED') return []
-  return (event.payload.refs ?? []).flatMap(ref => ref.type === 'EVENT' ? [ref.id] : ref.eventId ? [ref.eventId] : [])
-}))))
+const selected = computed(() => finalAnswerItems(props.detail))
+const ids = computed(() => selected.value?.map(item => item.event.id) ?? [])
+const legacyEventResult = computed(() => props.detail.run.status === 'SUCCEEDED' &&
+  selected.value === undefined && props.detail.traceEvents.some(event =>
+    event.type === 'tool_result' && event.payload.status === 'SUCCEEDED' &&
+    (event.payload.refs ?? []).some(ref => ref.type === 'EVENT' || ref.eventId !== undefined)))
 const cards = ref<EventOverview[]>([])
 const open = ref<number[]>([])
 const error = ref(false)
 const missing = ref(false)
 const revision = ref(0)
+const sourcesOpen = ref(false)
+const selectedSources = computed(() => {
+  const visible = new Set(cards.value.map(card => card.eventId))
+  const sources = new Map<string, AnswerItem['sources'][number]>()
+  for (const item of selected.value ?? []) {
+    if (!visible.has(item.event.id)) continue
+    for (const source of item.sources) {
+      const key = `${source.ref.type}:${source.ref.id}`
+      if (!sources.has(key)) sources.set(key, source)
+    }
+  }
+  return [...sources.values()]
+})
 function refresh() { if (ids.value.length) revision.value++ }
 onMounted(() => window.addEventListener('focus', refresh))
 onUnmounted(() => window.removeEventListener('focus', refresh))
-watch([() => ids.value.join(','), () => auth.token, revision], async ([key,token], previous, invalidate) => {
+let initialized = false
+watch([() => props.detail.run.id, () => ids.value.join(','), () => auth.token, revision],
+  async ([runId,key,token], previous, invalidate) => {
   const controller = new AbortController()
   invalidate(() => controller.abort())
   cards.value = []
   error.value = missing.value = false
+  if (previous?.[0] !== runId || previous?.[1] !== key || previous?.[2] !== token) {
+    initialized = false
+    open.value = []
+    sourcesOpen.value = false
+  }
   if (!key || !token) return
   const wanted = ids.value
   try {
@@ -38,8 +60,10 @@ watch([() => ids.value.join(','), () => auth.token, revision], async ([key,token
     }
     cards.value = wanted.flatMap(id => byId.get(id) ?? [])
     missing.value = cards.value.length < wanted.length
-    if (previous?.[0] !== key || previous?.[1] !== token)
+    if (!initialized && cards.value.length) {
       open.value = cards.value.slice(0, 1).map(card => card.eventId)
+      initialized = true
+    } else open.value = open.value.filter(id => byId.has(id))
     emit('loaded')
   } catch {
     if (!controller.signal.aborted) error.value = true
@@ -54,17 +78,28 @@ function view(card: EventOverview, tab?: 'tasks' | 'questions', questionId?: num
 </script>
 
 <template>
-  <section v-if="cards.length || missing || error" aria-label="事件概览" class="event-cards">
+  <section v-if="cards.length || missing || error || legacyEventResult" aria-label="事件概览" class="event-cards">
+    <p v-if="legacyEventResult">此回答暂无可用事件选集。</p>
     <small v-if="detail.run.endedAt">回答于 {{ dayjs(detail.run.endedAt).format('YYYY-MM-DD HH:mm') }}</small>
+    <div v-if="selectedSources.length" class="answer-sources">
+      <button type="button" :aria-expanded="sourcesOpen" @click="sourcesOpen = !sourcesOpen">
+        <AppIcon name="chevron" :class="{ 'turned': sourcesOpen }" />查看来源（{{ selectedSources.length }}）
+      </button>
+      <ul v-if="sourcesOpen">
+        <li v-for="source in selectedSources" :key="`${source.ref.type}:${source.ref.id}`">
+          <button type="button" @click="emit('source', source.ref)">{{ source.label }}</button>
+        </li>
+      </ul>
+    </div>
     <article v-for="card in cards" :key="card.eventId">
       <header v-if="open.includes(card.eventId)">
         <AppIcon name="work" /><div><strong>工作台事件</strong><small>{{ [card.conversationName, card.code].filter(Boolean).join(' · ') }}</small></div>
       </header>
       <button type="button" class="title" :aria-expanded="open.includes(card.eventId)" @click="toggle(card.eventId)">
-        {{ card.title }} <span v-if="cards.length > 1">{{ open.includes(card.eventId) ? '−' : '＋' }}</span>
+        {{ card.title }} <AppIcon name="chevron" :class="{ 'turned': open.includes(card.eventId) }" />
       </button>
-      <p v-if="!open.includes(card.eventId)">{{ card.progressSummary }}</p>
-      <template v-else>
+      <p v-if="card.progressSummary">{{ card.progressSummary }}</p>
+      <template v-if="open.includes(card.eventId)">
         <dl>
           <div><dt>负责人</dt><dd>{{ card.ownerName }}</dd></div>
           <div><dt>问题单</dt><dd><button @click="view(card, 'questions')">{{ card.questionCount }} 个问题 · {{ card.replyCount }} 条答复</button></dd></div>
@@ -98,4 +133,8 @@ dd button,p button {color:var(--color-text-link);text-align:left;width:100%}
 dd button::after {content:'›';float:right}
 .open {background:var(--color-text-primary);color:var(--color-bg-card);justify-content:center;border-radius:24px;padding:9px;width:100%;margin-top:9px}
 .open svg {width:16px;height:16px}
+.answer-sources button {display:inline-flex;align-items:center;gap:var(--space-4);color:var(--color-text-link);text-align:left}
+.answer-sources ul {list-style:none;padding-left:var(--space-20)}
+.answer-sources svg,.title svg {width:var(--workspace-chevron);height:var(--workspace-chevron);transform:rotate(-90deg)}
+.answer-sources svg.turned,.title svg.turned {transform:none}
 </style>

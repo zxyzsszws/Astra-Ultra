@@ -5,7 +5,7 @@ import {
 } from '@microsoft/fetch-event-source'
 import { ApiError, authHeaders, errorCodeFrom, notifyUnauthorized, type ErrorCode } from '../api/client'
 import {
-  isAgentTraceEvent,
+  readAgentTraceEvent,
   type AgentTraceEvent,
 } from '../api/agent'
 
@@ -63,18 +63,19 @@ export function parseAgentEvent(
     throw new AgentStreamDataError()
   }
 
-  if (!isAgentTraceEvent(payload) || payload.type !== message.event || payload.runId !== runId) {
+  const event = readAgentTraceEvent(payload)
+  if (!event || event.type !== message.event || event.runId !== runId) {
     throw new AgentStreamDataError()
   }
 
   if (message.id) {
     const frameSeq = Number(message.id)
-    if (!Number.isSafeInteger(frameSeq) || frameSeq !== payload.seq) {
+    if (!Number.isSafeInteger(frameSeq) || frameSeq !== event.seq) {
       throw new AgentStreamDataError()
     }
   }
 
-  return payload
+  return event
 }
 
 function waitForRetry(delayMs: number, signal: AbortSignal): Promise<boolean> {

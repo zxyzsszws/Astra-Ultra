@@ -1,10 +1,12 @@
 /* Agent stays mounted across page switches. All sizes are relative to the left pane. */
 .workspace .agent-panel,
 .workspace .agent-panel :is(.agent-header,.timeline,.composer) {
-  background:var(--color-bg-input-subtle);
+  background:var(--workspace-surface);
   border:0;
 }
-.workspace .agent-panel .agent-header {height:60px;min-height:60px;padding:0 20px}
+.workspace .agent-panel {--agent-content-gutter:clamp(var(--workspace-answer-gutter-narrow),6cqw,36px)}
+.workspace.collapsed .agent-panel {--agent-content-gutter:var(--workspace-answer-gutter)}
+.workspace .agent-panel .agent-header {height:var(--workspace-agent-header);min-height:var(--workspace-agent-header);padding-inline:var(--workspace-agent-header-inset)}
 .workspace .agent-panel .agent-heading {gap:12px}
 .workspace .agent-heading .history-trigger {width:32px;height:32px}
 .workspace .agent-heading .history-trigger:is(:hover,[aria-expanded=true]) {background:var(--color-bg-selected)}
@@ -12,7 +14,8 @@
 .workspace .agent-heading>div>span:last-child {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .workspace .agent-heading>div>span:first-of-type {color:var(--color-text-tertiary)}
 .workspace .agent-panel .agent-actions .new {font-size:var(--font-size-14);color:var(--color-text-primary);gap:8px}
-.workspace .agent-panel .timeline {padding:12px clamp(16px,5.8cqw,36px)}
+.workspace .agent-panel .timeline {padding:var(--space-12) var(--agent-content-gutter);scrollbar-gutter:stable both-edges}
+.workspace .agent-panel .turn {max-width:var(--workspace-answer-max-width);margin-inline:auto}
 .workspace .agent-panel .welcome {
   max-width:540px;
   width:100%;
@@ -44,7 +47,10 @@
 }
 .workspace .agent-panel .shortcuts button:hover {background:var(--color-bg-hover);color:var(--color-text-link)}
 .workspace .agent-panel .shortcuts button svg:first-child {color:var(--color-text-secondary)}
-.workspace .agent-panel .composer {width:100%;max-width:900px;margin:auto;padding:12px clamp(14px,5.8cqw,36px) 14px}
+.workspace .agent-panel .composer {
+  width:100%;max-width:calc(var(--workspace-answer-max-width) + 2 * var(--agent-content-gutter));
+  margin-inline:auto;padding:var(--space-12) var(--agent-content-gutter) var(--space-14);
+}
 .workspace .agent-panel .composer-help:not(:has([role=alert])) {display:none}
 .workspace .agent-panel .composer-help [role=alert] {color:var(--color-status-danger-base)}
 .workspace .agent-panel .composer-help:has([role=alert]) small:last-child {display:none}
@@ -56,16 +62,18 @@
   padding:14px 16px 12px;
   background:var(--color-bg-canvas);
   border:1px solid var(--color-border-default);
-  border-radius:20px;
+  border-radius:var(--workspace-composer-radius);
   box-shadow:0 3px 12px rgb(24 33 50 / 4%);
 }
-.workspace .agent-panel .editor:focus-within {border-color:var(--color-border-focus);box-shadow:0 0 0 2px var(--color-focus-ring)}
+.workspace .agent-panel .editor:focus-within {border-color:var(--workspace-editor-focus);box-shadow:var(--workspace-editor-ring)}
 .workspace .agent-panel .editor textarea {
   grid-column:1/-1;
   padding:2px;
   min-height:48px;
   width:100%;
   box-shadow:none;
+  outline:none;
+  border:0;
   font-size:var(--font-size-15,15px);
 }
 .workspace .agent-panel .editor .context-trigger {
@@ -86,7 +94,9 @@
 .workspace .agent-panel .user-message p {border-radius:14px 4px 14px 14px;background:var(--color-bg-selected-soft);color:var(--color-text-primary);padding:12px 16px}
 .workspace .agent-panel .agent-answer:not(.failed) {background:transparent;border:0;box-shadow:none;padding:0;gap:8px}
 .workspace .agent-panel .agent-answer[data-status=SUCCEEDED] .answer-header {display:none}
-.workspace .agent-panel .agent-answer .answer-body {font-size:var(--font-size-15,15px);line-height:1.8}
+.workspace .agent-panel .agent-answer .answer-body {font-size:var(--workspace-answer-size);line-height:var(--workspace-answer-line);color:var(--workspace-text);font-weight:var(--workspace-answer-weight)}
+.workspace .agent-panel .jump {position:static;align-self:center}
+.workspace .agent-panel .trace-list:not(:has(.editable-approval)) {max-height:var(--workspace-process-max);overflow-y:auto;overscroll-behavior:contain}
 .workspace .agent-panel .agent-answer .answer-footer {min-height:0;padding:0;margin:0;border:0}
 .workspace .agent-panel .agent-answer .trace {border:0;padding:0}
 .workspace .agent-panel .agent-answer .answer-actions button {min-height:24px;padding:2px 6px}
@@ -99,6 +109,7 @@
   .workspace .agent-panel .agent-header {padding:0 12px}
   .workspace .agent-panel .welcome {padding-inline:4px}
   .workspace .agent-panel .editor textarea {font-size:var(--font-size-14)}
+  .workspace .agent-panel .trace-list:not(:has(.editable-approval)) {max-height:var(--workspace-process-narrow-max)}
 }
 @media(max-height:680px) {
   .workspace .agent-panel .welcome {padding-block:12px}

@@ -101,7 +101,7 @@ describe('WorkbenchTasks', () => {
     expect(wrapper.text()).toContain('已分配')
     expect(wrapper.text()).toContain('当前用户')
     expect(wrapper.text()).toContain('期限 2026-12-29')
-    expect(wrapper.get('[data-source-id="101"]').text()).toBe('MA000101')
+    expect(wrapper.get('[data-source-id="101"]').text()).toBe('查看来源')
     expect(wrapper.findAll('[data-task-id]')).toHaveLength(2)
   })
 

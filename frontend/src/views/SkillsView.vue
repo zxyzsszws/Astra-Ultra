@@ -14,7 +14,8 @@ import {
 import AppIcon from '../components/AppIcon.vue'
 import { useAuth } from '../stores/auth'
 
-type EditorField = 'name' | 'description' | 'promptTemplate' | 'allowedTools'
+type EditorField = 'name' | 'description' | 'promptTemplate'
+const fieldLimit = { name: 80, description: 500, promptTemplate: 10000 } as const
 type DialogKind = 'editor' | 'confirm'
 type DialogMode = 'create' | 'edit'
 
@@ -231,17 +232,13 @@ function validateField(field: EditorField) {
   if (field === 'name') {
     const value = form.name.trim()
     if (!value) errors.name = '请输入 Skill 名称'
-    else if (value.length < 2) errors.name = '名称至少 2 个字'
-    else if (value.length > 20) errors.name = '名称不能超过 20 个字'
+    else if (value.length > fieldLimit.name) errors.name = '名称不能超过 80 个字'
   } else if (field === 'description') {
     const value = form.description.trim()
-    if (!value) errors.description = '请输入 Skill 说明'
-    else if (value.length > 100) errors.description = '说明不能超过 100 个字'
+    if (value.length > fieldLimit.description) errors.description = '说明不能超过 500 个字'
   } else if (field === 'promptTemplate') {
     if (!form.promptTemplate.trim()) errors.promptTemplate = '请输入系统提示词模板'
-    else if (form.promptTemplate.length > 4000) errors.promptTemplate = '模板不能超过 4000 个字'
-  } else if (!form.allowedTools.length) {
-    errors.allowedTools = '请至少选择 1 个 Tool'
+    else if (form.promptTemplate.length > fieldLimit.promptTemplate) errors.promptTemplate = '模板不能超过 10000 个字'
   }
 }
 
@@ -250,8 +247,7 @@ function validateEditor(): boolean {
   validateField('name')
   validateField('description')
   validateField('promptTemplate')
-  validateField('allowedTools')
-  const firstError = (['name', 'description', 'promptTemplate', 'allowedTools'] as EditorField[]).find(
+  const firstError = (['name', 'description', 'promptTemplate'] as EditorField[]).find(
     (field) => errors[field],
   )
   if (firstError) {
@@ -498,14 +494,14 @@ onBeforeUnmount(() => {
           </p>
 
           <label class="field" :class="{ invalid: errors.name }">
-            <span>名称 <b>*</b><em>{{ form.name.length }}/20</em></span>
+            <span>名称 <b>*</b><em>{{ form.name.length }}/{{ fieldLimit.name }}</em></span>
             <input
               id="skill-name"
               v-model="form.name"
               data-field="name"
               data-dialog-autofocus
               type="text"
-              maxlength="20"
+              :maxlength="fieldLimit.name"
               autocomplete="off"
               :aria-invalid="Boolean(errors.name)"
               :aria-describedby="errors.name ? 'skill-name-error' : undefined"
@@ -515,13 +511,13 @@ onBeforeUnmount(() => {
           </label>
 
           <label class="field" :class="{ invalid: errors.description }">
-            <span>说明 <b>*</b><em>{{ form.description.length }}/100</em></span>
+            <span>说明<em>{{ form.description.length }}/{{ fieldLimit.description }}</em></span>
             <textarea
               id="skill-description"
               v-model="form.description"
               data-field="description"
               rows="2"
-              maxlength="100"
+              :maxlength="fieldLimit.description"
               :aria-invalid="Boolean(errors.description)"
               :aria-describedby="errors.description ? 'skill-description-error' : undefined"
               @blur="validateField('description')"
@@ -530,13 +526,13 @@ onBeforeUnmount(() => {
           </label>
 
           <label class="field" :class="{ invalid: errors.promptTemplate }">
-            <span>系统提示词模板 <b>*</b><em>{{ form.promptTemplate.length }}/4000</em></span>
+            <span>系统提示词模板 <b>*</b><em>{{ form.promptTemplate.length }}/{{ fieldLimit.promptTemplate }}</em></span>
             <textarea
               id="skill-promptTemplate"
               v-model="form.promptTemplate"
               data-field="promptTemplate"
               rows="8"
-              maxlength="4000"
+              :maxlength="fieldLimit.promptTemplate"
               placeholder="定义该 Skill 的角色、任务与输出要求，例如：你是事件协同助理，请依据工具返回的内容……"
               :aria-invalid="Boolean(errors.promptTemplate)"
               :aria-describedby="errors.promptTemplate ? 'skill-prompt-error' : 'skill-prompt-hint'"
@@ -546,8 +542,8 @@ onBeforeUnmount(() => {
             <small v-if="errors.promptTemplate" id="skill-prompt-error" class="field-error">{{ errors.promptTemplate }}</small>
           </label>
 
-          <fieldset class="tool-fieldset" :class="{ invalid: errors.allowedTools }" :aria-describedby="errors.allowedTools ? 'skill-tools-error' : undefined">
-            <legend>允许使用的 Tool <b>*</b></legend>
+          <fieldset class="tool-fieldset">
+            <legend>允许使用的工具</legend>
             <div class="tool-options">
               <label v-for="tool in skillToolDefinitions" :key="tool.name" class="tool-option">
                 <input v-model="form.allowedTools" type="checkbox" :value="tool.name" />
@@ -557,7 +553,6 @@ onBeforeUnmount(() => {
                 </span>
               </label>
             </div>
-            <small v-if="errors.allowedTools" id="skill-tools-error" class="field-error">{{ errors.allowedTools }}</small>
           </fieldset>
 
           <label class="switch-field">

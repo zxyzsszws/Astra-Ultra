@@ -21,6 +21,7 @@ import {
   isAgentSessionPage,
   isAgentTraceEvent,
   isCandidatePage,
+  readAgentTraceEvent,
   type AgentTraceEvent,
 } from './agent'
 
@@ -80,6 +81,11 @@ const detail = {
   ],
 } satisfies Schemas['AgentRunDetail']
 const created = { runId: 21, userMessageId: 91, sessionId: 11 } satisfies Schemas['RunCreated']
+
+const selectedEvent = {
+  event: { type: 'EVENT', id: 2, code: 'YS-02' },
+  sources: [{ ref: { type: 'MESSAGE', id: 803, code: 'MA803', eventId: 2 }, label: '会话 · 14:33' }],
+} satisfies Schemas['AnswerItem']
 
 beforeEach(() => {
   request.mockReset()
@@ -299,5 +305,25 @@ describe('Agent REST client', () => {
         runs: [{ ...run, sessionId: 99 }],
       }),
     ).toBe(false)
+  })
+
+  it('reads old, empty and selected terminal events and drops only an invalid selection', async () => {
+    const event = (answerItems: unknown) => ({
+      ...finished,
+      payload: { status: 'SUCCEEDED', answerItems },
+    })
+    expect(readAgentTraceEvent(finished)).toEqual(finished)
+    expect(readAgentTraceEvent(event([]))).toEqual(event([]))
+    expect(readAgentTraceEvent(event([selectedEvent]))).toEqual(event([selectedEvent]))
+    expect(readAgentTraceEvent(event(null))).toEqual(finished)
+    expect(readAgentTraceEvent(event([{ ...selectedEvent, sources: [] }]))).toEqual(finished)
+    expect(readAgentTraceEvent({ ...finished, payload: { status: 'CANCELLED', answerItems: [selectedEvent] } }))
+      .toEqual({ ...finished, payload: { status: 'CANCELLED' } })
+    for (const items of [[selectedEvent], [], null]) {
+      resolveWith({ ...detail, traceEvents: [event(items)] })
+      await expect(agentApi.run('jwt-token', 21)).resolves.toMatchObject({
+        traceEvents: [items === null ? finished : event(items)],
+      })
+    }
   })
 })

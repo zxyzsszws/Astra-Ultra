@@ -236,7 +236,7 @@ describe('AgentAnswer', () => {
     } satisfies components['schemas']['PendingApproval']
     vi.spyOn(approvalApi, 'pending').mockResolvedValue(pending)
     const wrapper = mount(AgentAnswer, {
-      props: { detail: approvalDetail(pending.expiresAt), approvalToken: 'synthetic' },
+      props: { detail: approvalDetail(pending.expiresAt), approvalToken: 'synthetic', approvalAssignees: [] },
       global: { plugins: [createPinia()] },
     })
     await flushPromises()
@@ -245,6 +245,7 @@ describe('AgentAnswer', () => {
     expect(wrapper.text()).toContain('create_task')
     expect(wrapper.find('.editable-approval').exists()).toBe(true)
     expect(wrapper.emitted('decide')).toBeUndefined()
+    wrapper.unmount()
   })
 
   it('renders an expired approval as read-only and notifies the parent once', () => {

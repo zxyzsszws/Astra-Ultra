@@ -68,31 +68,13 @@ async function submit() {
 <template>
   <main class="login-page">
     <section class="brand-panel" aria-label="Astra 云网协同办公平台">
-      <svg class="orbits" viewBox="0 0 560 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-        <g transform="rotate(-30 330 810)" fill="none" stroke="currentColor">
-          <ellipse
-            v-for="n in 8"
-            :key="n"
-            cx="330"
-            cy="810"
-            :rx="458 + n * 20"
-            :ry="100 + n * 18"
-            :opacity="0.28 - n * 0.027"
-          />
-        </g>
-        <path
-          d="M409 678q0 14 14 14-14 0-14 14 0-14-14-14 14 0 14-14M474 636q0 6 6 6-6 0-6 6 0-6-6-6 6 0 6-6"
-          fill="currentColor"
-        />
-      </svg>
       <div class="brand-lockup"><AppIcon name="spark" class="brand-mark" />Astra</div>
-      <p class="slogan">让事件、消息与 AI<br />在同一处协同</p>
+      <p class="slogan">让事件、消息与 AI 在同一处协同</p>
       <ul>
         <li><AppIcon name="work" />事件进展与协作，一屏掌握</li>
         <li><AppIcon name="messages" />会话、引用回复与 @ 提及</li>
         <li><AppIcon name="spark" />AI 助手只基于你可见的内容作答与执行</li>
       </ul>
-      <small>Astra · 云网协同办公平台</small>
     </section>
     <section class="login-content">
       <form :aria-busy="busy" aria-labelledby="login-title" novalidate @submit.prevent="submit">
@@ -160,7 +142,7 @@ async function submit() {
 <style scoped>
 .login-page {
   display: grid;
-  grid-template-columns: min(560px, 44vw) 1fr;
+  grid-template-columns: min(var(--workspace-agent-width), 560px) 1fr;
   min-height: 100dvh;
 }
 .brand-panel {
@@ -172,18 +154,7 @@ async function submit() {
   justify-content: center;
   padding: var(--space-64) var(--space-32) var(--space-64) clamp(36px, 5vw, 64px);
   color: var(--color-text-inverse);
-  background:
-    radial-gradient(ellipse at 90% 57%, rgb(255 255 255 / 10%), transparent 52%),
-    radial-gradient(ellipse at 8% 95%, rgb(0 255 244 / 12%), transparent 55%),
-    linear-gradient(160deg, #0f2d6b, var(--color-brand-primary) 62%, var(--color-message-me-from));
-}
-.orbits {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: -1;
-  opacity: 0.72;
+  background: linear-gradient(143deg, var(--color-brand-primary-pressed), var(--color-brand-primary));
 }
 .brand-lockup {
   font-size: 32px;
@@ -202,7 +173,7 @@ async function submit() {
   font-size: var(--font-size-22);
   line-height: 1.5;
   font-weight: 600;
-  margin: var(--space-40) 0 var(--space-24);
+  margin: var(--space-24) 0 var(--space-16);
 }
 ul {
   list-style: none;
@@ -261,7 +232,7 @@ label {
 input,
 button[type='submit'] {
   width: 100%;
-  height: var(--size-control-xl);
+  height: var(--workspace-admin-input-height);
 }
 input {
   padding: 0 var(--space-12);

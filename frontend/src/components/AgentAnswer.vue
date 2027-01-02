@@ -5,8 +5,10 @@ import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
 import type { components } from '../api/generated'
 import type { ApprovalResult } from '../api/approval'
+import { finalAnswerItems } from '../api/agent'
 import type { ApprovalPersonOption, ApprovalSelectorOption } from '../composables/useEditableApproval'
 import EditableApproval from './EditableApproval.vue'
+import AppIcon from './AppIcon.vue'
 
 type Schemas = components['schemas']
 type TraceEvent = Schemas['AgentTraceEvent']
@@ -89,6 +91,7 @@ const toolStatusLabels: Record<Schemas['ToolCallStatus'], string> = {
 const now = ref(Date.now())
 const timelineExpanded = ref(props.detail.run.status === 'RUNNING' || props.detail.run.status === 'WAITING_APPROVAL')
 const copyStatus = ref('复制')
+const sourcesExpanded = ref(false)
 const emittedExpired = new Set<number>()
 let expirationTimer: ReturnType<typeof setInterval> | undefined
 let copyTimer: ReturnType<typeof setTimeout> | undefined
@@ -216,9 +219,14 @@ const resultStatuses = computed(() => {
   return statuses
 })
 
-const sourceRefs = computed<ToolReference[]>(() =>
-  events.value.flatMap((event) => (event.type === 'tool_result' ? event.payload.refs ?? [] : [])),
-)
+const sourceRefs = computed<ToolReference[]>(() => finalAnswerItems(props.detail) === undefined
+  ? events.value.flatMap(event => event.type === 'tool_result' && event.payload.status === 'SUCCEEDED'
+    ? event.payload.refs ?? [] : [])
+  : [])
+const distinctSources = computed(() => sourceRefs.value
+  .map((ref, index) => ({ ref, index }))
+  .filter(({ ref, index }) => sourceRefs.value.findIndex(candidate =>
+    candidate.type === ref.type && candidate.id === ref.id) === index))
 
 type ApprovalState = 'pending' | 'approved' | 'rejected' | 'failed' | 'expired' | 'unknown'
 
@@ -678,7 +686,7 @@ const toolCallCount = computed(() => events.value.filter((event) => event.type =
 const timelineSummary = computed(
   () => {
     const duration = durationLabel()
-    return `执行过程 · ${timelineEntries.value.length} 步 · ${toolCallCount.value} 次工具调用${duration ? ` · ${duration}` : ''}`
+    return `执行过程 · ${timelineEntries.value.length} 条记录 · ${toolCallCount.value} 次工具调用${duration ? ` · ${duration}` : ''}`
   },
 )
 
@@ -736,9 +744,8 @@ onBeforeUnmount(() => {
         :aria-expanded="timelineExpanded"
         @click="timelineExpanded = !timelineExpanded"
       >
-        <span class="trace-summary-icon" :class="{ danger: statusForDisplay === 'FAILED' || statusForDisplay === 'TIMEOUT' }" aria-hidden="true">{{ statusForDisplay === 'FAILED' || statusForDisplay === 'TIMEOUT' ? '!' : '▸' }}</span>
+        <AppIcon name="chevron" class="trace-chevron" :class="{ expanded: timelineExpanded }" />
         <span>{{ timelineSummary }}</span>
-        <span class="trace-chevron" :class="{ expanded: timelineExpanded }" aria-hidden="true">⌄</span>
       </button>
 
       <div v-if="timelineExpanded" class="trace-list" role="list">
@@ -806,11 +813,16 @@ onBeforeUnmount(() => {
     </section>
 
     <small v-if="changedFields.length" role="status">确认时已修改{{ changedFields.join('、') }}</small>
-    <section v-if="sourceRefs.length" class="sources" aria-label="来源">
-      <span class="sources-label">来源</span>
-      <button v-for="(source, index) in sourceRefs" :key="`${source.type}-${source.id}-${index}`" type="button" class="source-chip" :data-source-index="index + 1" :title="`来源 ${source.code}`" @click="emit('source', source)">
-        [{{ index + 1 }}] {{ source.code }}
+    <section v-if="distinctSources.length" class="sources" aria-label="来源">
+      <button type="button" class="trace-toggle" :aria-expanded="sourcesExpanded" @click="sourcesExpanded = !sourcesExpanded">
+        <AppIcon name="chevron" class="trace-chevron" :class="{ expanded: sourcesExpanded }" />
+        查看来源（{{ distinctSources.length }}）
       </button>
+      <template v-if="sourcesExpanded">
+        <button v-for="{ ref: source, index } in distinctSources" :key="`${source.type}-${source.id}`" type="button" class="source-chip" :data-source-index="index + 1" :title="`来源 ${source.code}`" @click="emit('source', source)">
+          [{{ index + 1 }}] {{ source.code }}
+        </button>
+      </template>
     </section>
 
     <footer class="answer-footer">
@@ -939,7 +951,9 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 .trace-chevron {
-  margin-left: auto;
+  flex: none;
+  width: var(--workspace-chevron);
+  height: var(--workspace-chevron);
   font-size: var(--font-size-16);
   transition: transform var(--motion-duration-fast) var(--motion-easing-standard);
 }
