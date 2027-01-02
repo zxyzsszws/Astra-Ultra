@@ -135,6 +135,107 @@ class AdminHttpMysqlTest extends CoreMysqlTestBase {
   }
 
   @Test
+  void departmentFilterAppliesBeforePagingAndKeepsGlobalMetadata() throws Exception {
+    department(4, "仅停用账号");
+    department(5, "暂无账号");
+    user(22, "U009", "测试甲", 2, "测试岗", "OPS", "ACTIVE", null, false);
+    user(23, "U007", "测试乙", 2, "测试岗", "OPS", "DISABLED", null, false);
+    user(24, "U006", "测试丙", 2, "测试岗", "MANAGER", "ACTIVE", null, false);
+    user(25, "T025", "测试丁", 2, "测试岗", "OPS", "ACTIVE", null, false);
+    user(26, "T026", "测试戊", 4, "测试岗", "OPS", "DISABLED", null, false);
+    String token = login("SA01");
+    JsonNode all = listUsers(token, "");
+    assertThat(all.path("total").asInt()).isEqualTo(11);
+    assertThat(all.path("stats")).isEqualTo(json.readTree("""
+        {"total":11,"active":8,"disabled":3,"roleCounts":{"FRONTLINE":2,"OPS":6,"MANAGER":2,"ADMIN":1}}
+        """));
+    assertThat(all.path("departmentOptions")).isEqualTo(json.readTree("""
+        [{"id":1,"name":"云网运营部"},{"id":2,"name":"网络监控中心"},{"id":3,"name":"传输维护中心"},
+         {"id":4,"name":"仅停用账号"},{"id":6,"name":"平台运维"}]
+        """));
+
+    String filters = "?q=U00&departmentId=2&role=OPS&status=ACTIVE&pageSize=1&page=";
+    for (int page = 1; page <= 3; page++) {
+      JsonNode result = listUsers(token, filters + page);
+      assertThat(result.path("total").asInt()).isEqualTo(2);
+      assertThat(result.path("page").asInt()).isEqualTo(page);
+      assertThat(result.path("pageSize").asInt()).isEqualTo(1);
+      assertThat(result.path("items")).hasSize(page == 3 ? 0 : 1);
+      if (page <= 2) {
+        assertThat(result.at("/items/0/id").asInt()).isEqualTo(page == 1 ? 8 : 22);
+      }
+      assertGlobalMetadata(result, all);
+    }
+    JsonNode disabled = listUsers(token, "?departmentId=4&status=DISABLED");
+    assertThat(disabled.path("total").asInt()).isOne();
+    assertThat(disabled.at("/items/0/id").asInt()).isEqualTo(26);
+    assertGlobalMetadata(disabled, all);
+    for (String query : List.of("?departmentId=5", "?departmentId=9223372036854775807",
+        "?departmentId=1&q=网络监控中心")) {
+      JsonNode empty = listUsers(token, query);
+      assertThat(empty.path("total").asLong()).isZero();
+      assertThat(empty.path("items")).isEmpty();
+      assertGlobalMetadata(empty, all);
+    }
+  }
+
+  @Test
+  void departmentAloneIncludesDisabledUsersAndExcludesOtherDepartments() throws Exception {
+    JsonNode result = listUsers(login("SA01"), "?departmentId=2");
+    assertThat(result.path("total").asInt()).isEqualTo(3);
+    assertThat(result.path("items")).extracting(row -> row.path("id").asInt())
+        .containsExactly(8, 19, 20);
+    assertThat(result.at("/items/1/status").asText()).isEqualTo("DISABLED");
+  }
+
+  @Test
+  void invalidDepartmentIsNotTreatedAsUnfiltered() throws Exception {
+    String token = login("SA01");
+    for (String id : List.of("", " ", "0", "-1", "1.5", "abc", "0x2", "1 2", "9223372036854775808")) {
+      mvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + token)
+              .param("departmentId", id))
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+          .andExpect(jsonPath("$.requestId").isNotEmpty());
+    }
+    mvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + token)
+            .param("departmentId", "1", "2"))
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void departmentFilterDoesNotGrantDirectoryOrBusinessAccess() throws Exception {
+    mvc.perform(get("/api/admin/users?departmentId=2")).andExpect(status().isUnauthorized());
+    for (String account : List.of("U008", "U011", "U020")) {
+      mvc.perform(get("/api/admin/users?departmentId=2")
+              .header("Authorization", "Bearer " + login(account)))
+          .andExpect(status().isForbidden())
+          .andExpect(jsonPath("$.data").doesNotExist());
+    }
+    String token = login("SA01");
+    for (String path : List.of("/api/directory/departments", "/api/directory/users",
+        "/api/conversations", "/api/conversations/4/messages", "/api/workbench/events")) {
+      mvc.perform(get(path).header("Authorization", "Bearer " + token))
+          .andExpect(status().isForbidden())
+          .andExpect(jsonPath("$.data").doesNotExist());
+    }
+  }
+
+  private JsonNode listUsers(String token, String query) throws Exception {
+    return body(mvc.perform(get("/api/admin/users" + query)
+            .header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.code").value("OK"))
+        .andExpect(jsonPath("$.data.items").isArray())
+        .andReturn()).path("data");
+  }
+
+  private void assertGlobalMetadata(JsonNode result, JsonNode all) {
+    assertThat(result.path("stats")).isEqualTo(all.path("stats"));
+    assertThat(result.path("departmentOptions")).isEqualTo(all.path("departmentOptions"));
+  }
+
+  @Test
   void statusChangeTakesEffectImmediatelyAndWritesAudit() throws Exception {
     String adminToken = login("SA01");
     MvcResult enabled = mvc.perform(patch("/api/admin/users/19/status")
