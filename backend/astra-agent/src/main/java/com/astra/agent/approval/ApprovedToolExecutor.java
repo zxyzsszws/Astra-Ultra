@@ -11,7 +11,8 @@ import com.astra.agent.session.AgentRunStatus;
 import com.astra.agent.support.AgentAccess;
 import com.astra.agent.support.AgentLocks;
 import com.astra.agent.support.AgentTransactions;
-import com.astra.agent.tool.ToolArgumentValidator;
+import com.astra.agent.tool.WriteArguments;
+import com.astra.agent.skill.SkillRepository;
 import com.astra.agent.tool.ToolContext;
 import com.astra.agent.tool.ToolExecutionResult;
 import com.astra.agent.tool.ToolHandler;
@@ -50,11 +51,16 @@ public class ApprovedToolExecutor {
   private final AgentLocks locks;
   private final AgentTransactions transactions;
   private final Clock clock;
+  private final ToolApprovalRepository approvals;
+  private final SkillRepository skills;
 
   public ApprovedToolExecutor(ToolCallRepository toolCalls, AgentRunRepository runs,
                               ToolRegistry registry, AgentTraceService traces, AuditService audit,
                               CurrentUserProvider currentUsers, AgentLocks locks,
-                              AgentTransactions transactions, Clock clock) {
+                              AgentTransactions transactions, Clock clock,
+                              ToolApprovalRepository approvals, SkillRepository skills) {
+    this.approvals = approvals;
+    this.skills = skills;
     this.toolCalls = toolCalls;
     this.runs = runs;
     this.registry = registry;
@@ -66,14 +72,28 @@ public class ApprovedToolExecutor {
     this.clock = clock;
   }
 
+  Map<String, Object> validate(AgentRun run, ToolCall call, CurrentUser actor,
+                               Map<String, Object> arguments, boolean proposal) {
+    if (call.readOnly() || call.toolName().readOnly() || run.id() != call.runId()
+        || run.skillId() != null && skills.findById(run.skillId())
+            .filter(s -> s.enabled() && s.allowedTools().contains(call.toolName())).isEmpty()) {
+      throw new BusinessException(ErrorCode.FORBIDDEN, "工具不可用");
+    }
+    return WriteArguments.check(registry.handler(call.toolName()), actor, arguments, proposal);
+  }
+
   public ToolExecutionOutcome execute(long toolCallId, long approvalId, String requestId) {
     ToolCall initial = toolCalls.findById(toolCallId)
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "工具调用不存在"));
     return locks.withLock(AgentLocks.runKey(initial.runId()),
-        () -> transactions.inTransaction(() -> executeTx(toolCallId, approvalId, requestId)));
+        () -> transactions.inTransaction(() -> {
+          runs.lock(initial.runId()).orElseThrow();
+          return executeTx(toolCallId, approvalId, requestId);
+        }));
   }
 
   private ToolExecutionOutcome executeTx(long toolCallId, long approvalId, String requestId) {
+    ToolApproval approved = approvals.lock(approvalId).orElseThrow();
     ToolCall call = toolCalls.findById(toolCallId)
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "工具调用不存在"));
     if (call.status() != ToolCallStatus.APPROVED) {
@@ -81,6 +101,11 @@ public class ApprovedToolExecutor {
     }
     AgentRun run = runs.findById(call.runId())
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "运行不存在"));
+    if (approved.toolCallId() != call.id() || approved.userId() != run.userId()
+        || approved.decision() != ApprovalDecision.APPROVED || approved.approvedArguments() == null
+        || approved.decidedAt() == null || !approved.decidedAt().isBefore(approved.expiresAt())) {
+      throw new ToolExecutionFailure("缺少有效批准版本", null);
+    }
     if (run.status() != AgentRunStatus.RUNNING && run.status() != AgentRunStatus.WAITING_APPROVAL) {
       OffsetDateTime now = OffsetDateTime.now(clock);
       ToolCall cancelled = call.withStatus(ToolCallStatus.CANCELLED, now,
@@ -106,9 +131,9 @@ public class ApprovedToolExecutor {
       throw new ToolExecutionFailure("审批人与运行所属用户不一致", null);
     }
     ToolHandler handler = registry.handler(call.toolName());
+    Map<String, Object> args;
     try {
-      ToolArgumentValidator.validate(handler.inputSchema(), call.arguments());
-      handler.validate(freshActor, call.arguments());
+      args = validate(run, call, freshActor, approved.approvedArguments(), false);
     } catch (BusinessException ex) {
       throw new ToolExecutionFailure(ex.getMessage(), ex);
     } catch (ToolValidationException | IllegalArgumentException ex) {
@@ -124,7 +149,7 @@ public class ApprovedToolExecutor {
     ToolExecutionResult result;
     try {
       result = handler.execute(new ToolContext(freshActor, call.runId(), call.id(), approvalId),
-          call.arguments());
+          args);
       if (!result.success()) {
         throw new ToolExecutionFailure(
             result.errorMessage() == null ? "工具执行失败" : result.errorMessage(), null);

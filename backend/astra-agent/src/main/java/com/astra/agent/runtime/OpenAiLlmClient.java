@@ -27,10 +27,20 @@ import org.springframework.stereotype.Component;
 @Component
 public class OpenAiLlmClient implements LlmClient {
   private final ObjectMapper json;
+  private final java.util.concurrent.ScheduledThreadPoolExecutor deadlines =
+      new java.util.concurrent.ScheduledThreadPoolExecutor(1, task -> {
+        var thread = new Thread(task, "agent-model-deadlines");
+        thread.setDaemon(true);
+        return thread;
+      });
 
   public OpenAiLlmClient(ObjectMapper json) {
     this.json = json;
+    deadlines.setRemoveOnCancelPolicy(true);
   }
+
+  @jakarta.annotation.PreDestroy
+  public void shutdown() { deadlines.shutdownNow(); }
 
   @Override
   public LlmStream stream(LlmConnection connection, LlmRequest request) {
@@ -50,6 +60,7 @@ public class OpenAiLlmClient implements LlmClient {
           .connectTimeout(Duration.ofSeconds(Math.min(15, request.timeoutSeconds())))
           .followRedirects(HttpClient.Redirect.NEVER)
           .build();
+      long started = System.nanoTime();
       HttpResponse<InputStream> response = client.send(httpRequest,
           HttpResponse.BodyHandlers.ofInputStream());
       if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -58,7 +69,11 @@ public class OpenAiLlmClient implements LlmClient {
           return failed("模型服务返回错误（HTTP " + response.statusCode() + "）", retryable);
         }
       }
-      return new SseStream(response.body(), json);
+      // HttpRequest.timeout alone stops protecting the call once response headers arrive.
+      var stream = new SseStream(response.body(), json);
+      stream.deadline = deadlines.schedule(stream::expire, timeout.toNanos() - (System.nanoTime() - started),
+          java.util.concurrent.TimeUnit.NANOSECONDS);
+      return stream;
     } catch (HttpTimeoutException ex) {
       return failed("模型服务响应超时", true);
     } catch (InterruptedException ex) {
@@ -149,7 +164,9 @@ public class OpenAiLlmClient implements LlmClient {
     private final ObjectMapper json;
     private final Deque<LlmStreamEvent> events = new ArrayDeque<>();
     private final InputStream raw;
-    private boolean done;
+    private volatile boolean done;
+    private volatile boolean expired;
+    private java.util.concurrent.ScheduledFuture<?> deadline;
     private boolean completedEmitted;
 
     SseStream(InputStream raw, ObjectMapper json) {
@@ -163,6 +180,7 @@ public class OpenAiLlmClient implements LlmClient {
       while (events.isEmpty() && !done) {
         readNextBlock();
       }
+      if (expired) return new LlmStreamEvent.Failed("LLM_UPSTREAM_ERROR", "模型响应超时", true);
       return events.pollFirst();
     }
 
@@ -253,8 +271,14 @@ public class OpenAiLlmClient implements LlmClient {
       done = true;
     }
 
+    void expire() {
+      expired = true;
+      close();
+    }
+
     @Override
     public void close() {
+      if (deadline != null) deadline.cancel(false);
       done = true;
       try {
         raw.close();

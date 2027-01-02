@@ -88,7 +88,46 @@ public class AgentRuntime implements RunResumeTrigger {
   private final ObjectMapper json;
   private final Executor executor;
   private final Set<Long> cancelledRuns = ConcurrentHashMap.newKeySet();
+  private final Map<Long, LlmClient.LlmStream> streams = new ConcurrentHashMap<>();
+  private final Set<Long> longRuns = ConcurrentHashMap.newKeySet();
+  private final Map<Long, Long> startedMillis = new ConcurrentHashMap<>();
   private final Map<Long, Long> pausedUsedNanos = new ConcurrentHashMap<>();
+
+  /** P0 is single-instance: at startup no worker can own a run from the previous process. */
+  @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+  public void recoverInterruptedRuns() {
+    for (AgentRun previous : runs.activeRuns()) {
+      long id = previous.id();
+      locks.withLock(AgentLocks.runKey(id), () -> transactions.inTransaction(() -> {
+        AgentRun run = runs.lock(id).orElse(null);
+        if (run == null || !run.status().active()) return;
+        var calls = toolCalls.findByRunId(id);
+        if (run.status() == AgentRunStatus.WAITING_APPROVAL && calls.stream()
+            .anyMatch(c -> c.status() == ToolCallStatus.PENDING_APPROVAL
+                && approvals.findByToolCallId(c.id()).filter(ToolApproval::pending).isPresent())) {
+          long waiting = calls.stream().filter(c -> !c.readOnly())
+              .map(c -> approvals.findByToolCallId(c.id()).orElse(null))
+              .filter(a -> a != null && a.decidedAt() != null)
+              .mapToLong(a -> java.time.Duration.between(a.createdAt(), a.decidedAt()).toNanos()).sum();
+          long used = java.time.Duration.between(run.startedAt(), run.updatedAt()).toNanos() - waiting;
+          pausedUsedNanos.put(id, Math.max(0L, used));
+          if (calls.stream().anyMatch(c -> c.toolName() == ToolName.SUMMARIZE_CONVERSATION)) longRuns.add(id);
+          return;
+        }
+        for (var call : calls) {
+          if (!call.status().terminal()) {
+            var data = call.toolName() == ToolName.SUMMARIZE_CONVERSATION
+                ? com.astra.agent.tool.SummarizeConversationTool.interrupted(
+                    call.arguments(), call.id(), traces.list(id), "服务重启，执行中止") : null;
+            var stopped = call.withStatus(ToolCallStatus.FAILED, OffsetDateTime.now(clock),
+                "服务重启，执行中止", data, "服务重启，执行中止");
+            if (toolCalls.updateIfStatus(stopped, call.status())) appendToolResultTrace(stopped, List.of());
+          }
+        }
+        failRun(run, ErrorCode.INTERNAL_ERROR, "服务重启，运行已中止", false, "", List.of(), 0L);
+      }));
+    }
+  }
 
   public AgentRuntime(AgentRunRepository runs, AgentSessionRepository sessions,
                       AgentMessageRepository messages, ToolCallRepository toolCalls,
@@ -150,6 +189,8 @@ public class AgentRuntime implements RunResumeTrigger {
 
   public void markCancelled(long runId) {
     cancelledRuns.add(runId);
+    var stream = streams.remove(runId);
+    if (stream != null) stream.close();
     cleanupBudget(runId);
   }
 
@@ -163,11 +204,10 @@ public class AgentRuntime implements RunResumeTrigger {
       cleanupBudget(runId);
       return;
     }
-    long sliceStart = System.nanoTime();
     if (resumeMode) {
       AgentRun latest = runs.findById(runId).orElse(null);
-      if (latest == null || latest.status() != AgentRunStatus.WAITING_APPROVAL) {
-        cleanupBudget(runId);
+      if (latest == null || latest.status() != AgentRunStatus.WAITING_APPROVAL
+          || toolCalls.findByRunId(runId).stream().anyMatch(c -> !c.status().terminal())) {
         return;
       }
       if (cancelledRuns.contains(runId)) {
@@ -177,7 +217,6 @@ public class AgentRuntime implements RunResumeTrigger {
       AgentRun running = latest.withStatus(AgentRunStatus.RUNNING, OffsetDateTime.now(clock),
           null, null);
       if (!runs.updateIfStatus(running, AgentRunStatus.WAITING_APPROVAL)) {
-        cleanupBudget(runId);
         return;
       }
       run = runs.findById(runId).orElse(running);
@@ -195,6 +234,8 @@ public class AgentRuntime implements RunResumeTrigger {
           "发起 Agent 运行", AuditService.Result.SUCCESS, requestId));
     }
 
+    long sliceStart = System.nanoTime();
+    startedMillis.put(runId, clock.millis());
     ToolFailureStreak failures = new ToolFailureStreak();
     boolean waitForApproval = false;
     try {
@@ -210,7 +251,7 @@ public class AgentRuntime implements RunResumeTrigger {
           timeoutRun(run, sliceStart);
           return;
         }
-        if (run.stepCount() >= Math.max(1, properties.getMaxSteps())) {
+        if (run.stepCount() >= Math.min(16, Math.max(1, properties.getMaxSteps()))) {
           failRun(run, ErrorCode.INTERNAL_ERROR, "超过最大执行步数", false, "", List.of(),
               sliceStart);
           return;
@@ -247,6 +288,7 @@ public class AgentRuntime implements RunResumeTrigger {
           return;
         }
 
+        promptBuilder.references(actor, run.contextRefs(), toolCalls.findByRunId(run.id()));
         List<LlmMessage> llmMessages = buildMessages(run, actor, skill);
         int step = run.stepCount() + 1;
         AgentRun withStep = run.withStepCount(step, OffsetDateTime.now(clock));
@@ -265,6 +307,10 @@ public class AgentRuntime implements RunResumeTrigger {
         if (stepResult.cancelled()) {
           return;
         }
+        if (timeoutExceeded(runId, sliceStart)) {
+          timeoutRun(run, sliceStart);
+          return;
+        }
         if (stepResult.failure() != null) {
           LlmStreamEvent.Failed failure = stepResult.failure();
           ErrorCode code = parseErrorCode(failure.code());
@@ -272,13 +318,9 @@ public class AgentRuntime implements RunResumeTrigger {
               failure.retryable(), stepResult.text(), List.of(), sliceStart);
           return;
         }
-        if (timeoutExceeded(runId, sliceStart)) {
-          timeoutRun(run, sliceStart);
-          return;
-        }
-
         List<LlmToolCall> calls = stepResult.toolCalls();
         if (calls.isEmpty()) {
+          promptBuilder.references(actor, run.contextRefs(), toolCalls.findByRunId(run.id()));
           finalizeSuccess(run, actor, stepResult.text(), requestId, sliceStart);
           return;
         }
@@ -292,7 +334,11 @@ public class AgentRuntime implements RunResumeTrigger {
           if (current == null || current.status() != AgentRunStatus.RUNNING) {
             return;
           }
-          HandleResult handled = handleToolCall(current, actor, allowedTools, call, failures);
+          if (timeoutExceeded(runId, sliceStart)) {
+            timeoutRun(current, sliceStart);
+            return;
+          }
+          HandleResult handled = handleToolCall(current, actor, allowedTools, call, failures, sliceStart);
           if (handled == HandleResult.REPEATED_FAILURE) {
             stopRepeatedFailure(current, sliceStart);
             return;
@@ -306,7 +352,6 @@ public class AgentRuntime implements RunResumeTrigger {
           }
         }
         if (paused) {
-          addPausedNanos(runId, sliceStart);
           waitForApproval = true;
           return;
         }
@@ -324,7 +369,8 @@ public class AgentRuntime implements RunResumeTrigger {
             sliceStart);
       }
     } finally {
-      if (!waitForApproval) {
+      if (!waitForApproval && startedMillis.containsKey(runId)
+          && runs.findById(runId).filter(r -> r.status().active()).isEmpty()) {
         cleanupBudget(runId);
       }
     }
@@ -349,8 +395,12 @@ public class AgentRuntime implements RunResumeTrigger {
   private StepResult invokeOnce(long runId, RuntimeModelConfig config,
                                 List<LlmMessage> baseMessages, List<LlmToolDefinition> tools,
                                 long sliceStart) {
+    long remaining = remainingNanos(runId, sliceStart);
+    if (remaining <= 0) return StepResult.failed(
+        new LlmStreamEvent.Failed("TIMEOUT", "运行超时", false));
+    int timeout = (int) Math.min(config.timeoutSeconds(), (remaining + 999_999_999L) / 1_000_000_000L);
     LlmRequest request = new LlmRequest(config.model(), baseMessages, tools,
-        config.temperature(), config.maxTokens(), config.timeoutSeconds());
+        config.temperature(), config.maxTokens(), timeout);
     LlmConnection connection = new LlmConnection(config.baseUrl(), config.apiKey());
     StringBuilder text = new StringBuilder();
     Map<Integer, ToolCallBuilder> builders = new TreeMap<>();
@@ -358,12 +408,14 @@ public class AgentRuntime implements RunResumeTrigger {
     LlmStreamEvent.Failed failure = null;
     boolean cancelled = false;
     try (LlmClient.LlmStream stream = llmClient.stream(connection, request)) {
+      streams.put(runId, stream);
       while (true) {
         if (cancelledRuns.contains(runId)) {
           cancelled = true;
           break;
         }
         LlmStreamEvent event = stream.nextEvent();
+        if (cancelledRuns.contains(runId) || timeoutExceeded(runId, sliceStart)) break;
         if (event == null) {
           break;
         }
@@ -371,7 +423,7 @@ public class AgentRuntime implements RunResumeTrigger {
           if (!delta.delta().isEmpty()) {
             producedAny = true;
             text.append(delta.delta());
-            traces.append(runId, AgentTraceType.TEXT_DELTA, payload("delta", delta.delta()));
+            appendWhileRunning(runId, AgentTraceType.TEXT_DELTA, payload("delta", delta.delta()));
           }
         } else if (event instanceof LlmStreamEvent.ToolCallDelta toolDelta) {
           producedAny = true;
@@ -387,8 +439,10 @@ public class AgentRuntime implements RunResumeTrigger {
       }
     } catch (RuntimeException ex) {
       failure = new LlmStreamEvent.Failed("LLM_UPSTREAM_ERROR", "模型服务暂时不可用", true);
+    } finally {
+      streams.remove(runId);
     }
-    if (cancelled) {
+    if (cancelled || cancelledRuns.contains(runId)) {
       return new StepResult("", List.of(), null, true, producedAny);
     }
     if (failure != null) {
@@ -407,9 +461,23 @@ public class AgentRuntime implements RunResumeTrigger {
   }
 
   private List<LlmMessage> buildMessages(AgentRun run, CurrentUser actor, Skill skill) {
-    List<AgentMessage> all = messages.findBySessionId(run.sessionId());
+    List<AgentMessage> all = messages.findRecent(run.sessionId(), null, 20);
+    Map<Long, AgentRun> outputs = new java.util.HashMap<>();
+    for (var prior : runs.findBySessionId(run.sessionId())) {
+      if (prior.outputMessageId() != null) outputs.put(prior.outputMessageId(), prior);
+    }
     List<AgentMessage> history = new ArrayList<>();
-    for (AgentMessage message : all) {
+    for (int i = all.size() - 1; i >= 0; i--) {
+      AgentMessage message = all.get(i);
+      if (message.role() == MessageRole.ASSISTANT) {
+        var prior = outputs.get(message.id());
+        if (prior == null || prior.status() != AgentRunStatus.SUCCEEDED) continue;
+        try {
+          promptBuilder.references(actor, prior.contextRefs(), toolCalls.findByRunId(prior.id()));
+        } catch (BusinessException revoked) {
+          continue;
+        }
+      }
       if (message.id() <= run.inputMessageId()) {
         history.add(message);
       }
@@ -418,8 +486,11 @@ public class AgentRuntime implements RunResumeTrigger {
         promptBuilder.build(actor, run.contextRefs(), skill, history));
     for (ToolCall call : toolCalls.findByRunId(run.id())) {
       String callId = callId(call.id());
+      var approved = call.readOnly() ? null : approvals.findByToolCallId(call.id())
+          .map(ToolApproval::approvedArguments).orElse(null);
       LlmMessage assistant = LlmMessage.assistantToolCalls(List.of(new LlmToolCall(
-          callId, call.toolName().wireName(), AgentJson.write(json, call.arguments()))));
+          callId, call.toolName().wireName(), AgentJson.write(json,
+              approved == null ? call.arguments() : approved))));
       result.add(assistant);
       result.add(LlmMessage.tool(callId, call.toolName().wireName(), ToolTranscript.encode(json, call)));
     }
@@ -441,7 +512,7 @@ public class AgentRuntime implements RunResumeTrigger {
   }
 
   private HandleResult handleToolCall(AgentRun run, CurrentUser actor, List<ToolName> allowedTools,
-                                      LlmToolCall call, ToolFailureStreak failures) {
+                                      LlmToolCall call, ToolFailureStreak failures, long sliceStart) {
     ToolName toolName = ToolName.find(call.name())
         .orElseThrow(() -> new BusinessException(ErrorCode.VALIDATION_ERROR,
             "模型请求了未注册的 Tool"));
@@ -468,7 +539,7 @@ public class AgentRuntime implements RunResumeTrigger {
       return HandleResult.after(failed, failures);
     }
 
-    String validationError = validateArguments(actor, handler, arguments);
+    String validationError = validateArguments(run, actor, handler, arguments);
     if (validationError != null) {
       ToolCall failed = toolCalls.insert(new ToolCall(0, run.id(), toolName, arguments,
           ToolCallStatus.FAILED, toolName.readOnly(), truncate(validationError, 1000), null,
@@ -479,10 +550,21 @@ public class AgentRuntime implements RunResumeTrigger {
     }
 
     if (toolName.readOnly()) {
-      ToolCall result = executeReadOnly(run, actor, handler, arguments, argumentsSummary);
+      if (toolName == ToolName.SUMMARIZE_CONVERSATION) longRuns.add(run.id());
+      ToolCall result = executeReadOnly(run, actor, handler, arguments, argumentsSummary, sliceStart);
+      if (timeoutExceeded(run.id(), sliceStart)) {
+        timeoutRun(run, sliceStart);
+        return HandleResult.STOPPED;
+      }
+      if (toolName == ToolName.SUMMARIZE_CONVERSATION && result.status() == ToolCallStatus.FAILED
+          && result.resultData() != null) {
+        failRun(run, ErrorCode.INTERNAL_ERROR, result.resultSummary(), false, "", List.of(), sliceStart);
+        return HandleResult.STOPPED;
+      }
       return HandleResult.after(result, failures);
     }
 
+    addPausedNanos(run.id(), sliceStart);
     boolean waiting;
     try {
       Boolean paused = locks.withLock(AgentLocks.runKey(run.id()), () ->
@@ -529,17 +611,39 @@ public class AgentRuntime implements RunResumeTrigger {
         ? HandleResult.PAUSED : HandleResult.STOPPED;
   }
 
+  private void appendWhileRunning(long id, AgentTraceType type, Map<String, Object> data) {
+    locks.withLock(AgentLocks.runKey(id), () -> {
+      if (runs.findById(id).filter(r -> r.status() == AgentRunStatus.RUNNING).isPresent()) {
+        traces.append(id, type, data);
+      }
+    });
+  }
+
   private ToolCall executeReadOnly(AgentRun run, CurrentUser actor, ToolHandler handler,
-                                   Map<String, Object> arguments, String argumentsSummary) {
+                                   Map<String, Object> arguments, String argumentsSummary, long sliceStart) {
     OffsetDateTime now = OffsetDateTime.now(clock);
-    ToolCall executing = toolCalls.insert(new ToolCall(0, run.id(), handler.name(), arguments,
-        ToolCallStatus.EXECUTING, true, "", null, null, now, now, null));
-    appendToolCallTrace(executing, argumentsSummary);
+    ToolCall executing = locks.withLock(AgentLocks.runKey(run.id()), () -> {
+      if (runs.findById(run.id()).filter(r -> r.status() == AgentRunStatus.RUNNING).isEmpty()) {
+        throw new java.util.concurrent.CancellationException();
+      }
+      var started = toolCalls.insert(new ToolCall(0, run.id(), handler.name(), arguments,
+          ToolCallStatus.EXECUTING, true, "", null, null, now, now, null));
+      appendToolCallTrace(started, argumentsSummary);
+      return started;
+    });
     ToolCall finished;
     List<ToolReference> refs = List.of();
     try {
-      ToolExecutionResult result = handler.execute(
-          new ToolContext(actor, run.id(), executing.id(), null), arguments);
+      Runnable checkpoint = () -> {
+        if (cancelledRuns.contains(run.id()) || timeoutExceeded(run.id(), sliceStart)
+            || runs.findById(run.id()).filter(r -> r.status() == AgentRunStatus.RUNNING).isEmpty()) {
+          throw new java.util.concurrent.CancellationException();
+        }
+        AgentAccess.requireBusiness(currentUsers.requireActive(run.userId()));
+      };
+      ToolExecutionResult result = handler.execute(new ToolContext(actor, run.id(), executing.id(),
+          null, checkpoint, progress -> appendWhileRunning(run.id(), AgentTraceType.STATUS,
+              payload("status", "summarizing", "progress", progress))), arguments);
       if (result.success()) {
         refs = result.refs();
         Map<String, Object> stored = new LinkedHashMap<>();
@@ -550,7 +654,8 @@ public class AgentRuntime implements RunResumeTrigger {
       } else {
         String error = result.errorMessage() == null ? "工具执行失败" : result.errorMessage();
         finished = executing.withStatus(ToolCallStatus.FAILED, OffsetDateTime.now(clock),
-            truncate(error, 1000), null, truncate(error, 500));
+            truncate(error, 1000), result.data().isEmpty() ? null : Map.of("data", result.data()),
+            truncate(error, 500));
       }
     } catch (BusinessException ex) {
       finished = executing.withStatus(ToolCallStatus.FAILED, OffsetDateTime.now(clock),
@@ -562,8 +667,21 @@ public class AgentRuntime implements RunResumeTrigger {
       finished = executing.withStatus(ToolCallStatus.FAILED, OffsetDateTime.now(clock),
           "工具执行失败", null, "工具执行失败");
     }
-    toolCalls.updateIfStatus(finished, ToolCallStatus.EXECUTING);
-    appendToolResultTrace(finished, refs);
+    if (handler.name() == ToolName.SUMMARIZE_CONVERSATION
+        && finished.status() == ToolCallStatus.FAILED && finished.resultData() == null
+        && !com.astra.agent.tool.SummarizeConversationTool.INACCESSIBLE_MESSAGES.equals(finished.errorMessage())) {
+      String reason = "摘要读取已终止";
+      var data = com.astra.agent.tool.SummarizeConversationTool.interrupted(
+          arguments, executing.id(), traces.list(run.id()), reason);
+      finished = executing.withStatus(ToolCallStatus.FAILED, OffsetDateTime.now(clock), reason, data, reason);
+    }
+    ToolCall terminal = finished;
+    List<ToolReference> verified = refs;
+    locks.withLock(AgentLocks.runKey(run.id()), () -> {
+      if (toolCalls.updateIfStatus(terminal, ToolCallStatus.EXECUTING)) {
+        appendToolResultTrace(terminal, verified);
+      }
+    });
     return finished;
   }
 
@@ -616,7 +734,7 @@ public class AgentRuntime implements RunResumeTrigger {
       target = target.withOutputMessageId(partial.id(), now);
     }
     AgentRun failed = target.withStatus(AgentRunStatus.FAILED, now, code.name(), safe);
-    if (!runs.updateIfStatus(failed, AgentRunStatus.RUNNING)) {
+    if (!runs.updateIfStatus(failed, run.status())) {
       if (partial != null) {
         messages.deleteById(partial.id());
       }
@@ -637,28 +755,41 @@ public class AgentRuntime implements RunResumeTrigger {
 
   public void cleanupBudget(long runId) {
     pausedUsedNanos.remove(runId);
+    longRuns.remove(runId);
+    startedMillis.remove(runId);
   }
 
   private void addPausedNanos(long runId, long sliceStart) {
     long used = pausedUsedNanos.getOrDefault(runId, 0L);
-    pausedUsedNanos.put(runId, used + Math.max(0L, System.nanoTime() - sliceStart));
+    pausedUsedNanos.put(runId, used + elapsed(runId, sliceStart));
+  }
+
+  private long elapsed(long runId, long sliceStart) {
+    long wall = clock.millis() - startedMillis.getOrDefault(runId, clock.millis());
+    return Math.max(System.nanoTime() - sliceStart, wall * 1_000_000L);
   }
 
   private boolean timeoutExceeded(long runId, long sliceStart) {
-    long limitNanos = Math.max(0, properties.getRunTimeoutSeconds()) * 1_000_000_000L;
-    long used = pausedUsedNanos.getOrDefault(runId, 0L);
-    long slice = System.nanoTime() - sliceStart;
-    if (properties.getRunTimeoutSeconds() <= 0) {
-      return true;
-    }
-    return used + slice >= limitNanos;
+    return remainingNanos(runId, sliceStart) <= 0;
   }
 
-  private String validateArguments(CurrentUser actor, ToolHandler handler,
+  private long remainingNanos(long runId, long sliceStart) {
+    long seconds = longRuns.contains(runId) ? properties.getSummaryTimeoutSeconds()
+        : Math.min(120, properties.getRunTimeoutSeconds());
+    long limitNanos = Math.max(0, seconds) * 1_000_000_000L;
+    long used = pausedUsedNanos.getOrDefault(runId, 0L);
+    long slice = elapsed(runId, sliceStart);
+    return limitNanos - used - slice;
+  }
+
+  private String validateArguments(AgentRun run, CurrentUser actor, ToolHandler handler,
                                    Map<String, Object> arguments) {
     try {
       ToolArgumentValidator.validate(handler.inputSchema(), arguments);
-      handler.validate(actor, arguments);
+      promptBuilder.references(actor, run.contextRefs(), toolCalls.findByRunId(run.id()))
+          .check(handler.name(), arguments);
+      if (handler.name().readOnly()) handler.validate(actor, arguments);
+      else com.astra.agent.tool.WriteArguments.check(handler, actor, arguments, true);
       return null;
     } catch (BusinessException ex) {
       return ex.getMessage();
@@ -711,6 +842,11 @@ public class AgentRuntime implements RunResumeTrigger {
         "status", call.status().name(),
         "resultSummary", call.resultSummary());
     List<Map<String, Object>> refMaps = refsToMaps(refs);
+    if (call.toolName() == ToolName.SUMMARIZE_CONVERSATION && call.resultData() != null
+        && call.resultData().get("data") instanceof Map<?, ?> data
+        && data.get("coverage") instanceof Map<?, ?> coverage) {
+      payload.put("coverage", coverage);
+    }
     if (!refMaps.isEmpty()) {
       payload.put("refs", refMaps);
     }

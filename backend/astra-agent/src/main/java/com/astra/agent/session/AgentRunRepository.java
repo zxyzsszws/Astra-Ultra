@@ -11,6 +11,12 @@ public interface AgentRunRepository {
 
   Optional<AgentRun> findById(long id);
 
+  Optional<AgentRun> lock(long id);
+
+  Optional<AgentRun> active(long userId, boolean forUpdate);
+
+  List<AgentRun> activeRuns();
+
   Optional<AgentRun> findActiveBySessionId(long sessionId);
 
   List<AgentRun> findBySessionId(long sessionId);

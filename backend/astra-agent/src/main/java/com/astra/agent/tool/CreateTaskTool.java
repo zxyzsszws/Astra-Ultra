@@ -47,21 +47,17 @@ public class CreateTaskTool implements ToolHandler {
   public Map<String, Object> inputSchema() {
     Map<String, Object> properties = new LinkedHashMap<>();
     properties.put("eventId", ToolSchemas.integer(1, null, false));
-    properties.put("text", ToolSchemas.string(1, 60, false));
+    properties.put("text", ToolSchemas.string(1, 500, false));
     properties.put("ownerId", ToolSchemas.integer(1, null, true));
-    properties.put("dueText", ToolSchemas.string(null, 20, true));
+    properties.put("dueText", ToolSchemas.string(10, 10, true));
     properties.put("sourceMessageIds", ToolSchemas.arrayOf(
         ToolSchemas.integer(1, null, false), 0, 20));
-    return ToolSchemas.object(properties,
-        List.of("eventId", "text", "sourceMessageIds"));
+    return ToolSchemas.object(properties, List.of());
   }
 
   @Override
   public void validate(CurrentUser actor, Map<String, Object> arguments) {
     Long eventId = ToolArgs.optLong(arguments, "eventId");
-    if (eventId == null) {
-      throw new ToolValidationException("缺少必填参数 eventId");
-    }
     String due = ToolArgs.optString(arguments, "dueText");
     if (due != null) {
       if (!DATE_PATTERN.matcher(due).matches()) {
@@ -81,16 +77,16 @@ public class CreateTaskTool implements ToolHandler {
     if (!sourceIds.isEmpty()) {
       Set<Long> unique = Set.copyOf(sourceIds);
       Map<Long, MessageQuery.Message> visible = messages.findVisible(actor, unique);
-      if (visible == null || visible.size() != unique.size()) {
-        throw new ToolValidationException("来源消息不存在或不可访问");
+      if (visible == null || !visible.keySet().containsAll(unique)) {
+        throw new BusinessException(com.astra.common.error.ErrorCode.NOT_FOUND, "来源消息不存在或不可访问");
       }
     }
-    workbench.analyzeEvent(actor, eventId);
+    if (eventId != null) workbench.analyzeEvent(actor, eventId);
   }
 
   @Override
   public ToolExecutionResult execute(ToolContext context, Map<String, Object> arguments) {
-    validate(context.actor(), arguments);
+    WriteArguments.check(this, context.actor(), arguments, false);
     long eventId = ToolArgs.optLong(arguments, "eventId");
     String text = ToolArgs.optString(arguments, "text");
     Long ownerId = ToolArgs.optLong(arguments, "ownerId");
@@ -129,10 +125,9 @@ public class CreateTaskTool implements ToolHandler {
     List<Long> sourceIds = ToolArgs.optLongList(arguments, "sourceMessageIds");
     StringBuilder text = new StringBuilder();
     text.append("eventId=").append(eventId);
-    text.append("，任务=").append(ToolArgs.truncate(ToolArgs.optString(arguments, "text"), 60));
     text.append("，负责人=").append(ownerId == null ? "待认领" : ownerId);
-    text.append("，期限=").append(due == null ? "未设置" : due);
-    text.append("，来源消息=").append(sourceIds);
+    text.append("，期限=").append(due == null ? "未设置" : "已设置");
+    text.append("，来源消息数=").append(sourceIds.size());
     return text.toString();
   }
 }

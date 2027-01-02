@@ -16,6 +16,10 @@ public class ToolApprovalEntity {
   private Long userId;
   @TableField("decision")
   private String decision;
+  @TableField("approved_arguments")
+  private String approvedArguments;
+  public String getApprovedArguments() { return approvedArguments; }
+  public void setApprovedArguments(String value) { approvedArguments = value; }
   @TableField("decided_at")
   private LocalDateTime decidedAt;
   @TableField("expires_at")

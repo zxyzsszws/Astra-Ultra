@@ -90,6 +90,11 @@ public class AgentController {
     return ApiResponse.ok(requestId(request), created);
   }
 
+  @GetMapping("/runs/active")
+  public ApiResponse<AgentViews.RunSummary> active(HttpServletRequest request) {
+    return ApiResponse.ok(requestId(request), chatService.active(currentUsers.requireCurrent()));
+  }
+
   @GetMapping("/runs/{runId}")
   public ApiResponse<AgentViews.RunDetail> getRun(@PathVariable long runId,
                                                   HttpServletRequest request) {
@@ -114,7 +119,8 @@ public class AgentController {
     response.setHeader("X-Accel-Buffering", "no");
     try {
       response.flushBuffer();
-      sseService.stream(runId, afterSeq, response.getOutputStream());
+      sseService.stream(runId, afterSeq, response.getOutputStream(), () ->
+          chatService.requireOwnedRun(currentUsers.requireActive(actor.userId()), runId));
     } catch (IOException ignored) {
       // Client disconnected; the stream is replayable via afterSeq.
     }
@@ -128,12 +134,29 @@ public class AgentController {
         chatService.cancelRun(actor, runId, requestId(request)));
   }
 
+  @GetMapping("/approvals/{approvalId}")
+  public ApiResponse<AgentViews.PendingApproval> pendingApproval(@PathVariable long approvalId,
+      HttpServletRequest request, HttpServletResponse response) {
+    response.setHeader("Cache-Control", "no-store");
+    return ApiResponse.ok(requestId(request),
+        approvalService.pending(currentUsers.requireCurrent(), approvalId));
+  }
+
   @PostMapping("/approvals/{approvalId}/confirm")
   public ApiResponse<AgentViews.ApprovalResult> confirmApproval(
-      @PathVariable long approvalId, HttpServletRequest request) {
+      @PathVariable long approvalId, @RequestBody(required = false) com.fasterxml.jackson.databind.JsonNode body,
+      HttpServletRequest request) {
     CurrentUser actor = currentUsers.requireCurrent();
+    java.util.Map<String, Object> args = null;
+    if (body != null) {
+      if (body.size() != 1 || !body.path("arguments").isObject()) {
+        throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请提交完整确认参数");
+      }
+      args = com.astra.agent.support.AgentJson.defaultMapper().convertValue(body.get("arguments"),
+          new com.fasterxml.jackson.core.type.TypeReference<>() {});
+    }
     return ApiResponse.ok(requestId(request),
-        approvalService.confirm(actor, approvalId, requestId(request)));
+        approvalService.confirm(actor, approvalId, args, requestId(request)));
   }
 
   @PostMapping("/approvals/{approvalId}/reject")

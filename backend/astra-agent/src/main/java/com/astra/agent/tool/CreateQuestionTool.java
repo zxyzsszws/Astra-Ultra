@@ -47,8 +47,7 @@ public class CreateQuestionTool implements ToolHandler {
     properties.put("assigneeId", ToolSchemas.integer(1, null, true));
     properties.put("sourceMessageIds", ToolSchemas.arrayOf(
         ToolSchemas.integer(1, null, false), 0, 20));
-    return ToolSchemas.object(properties,
-        List.of("title", "questionText", "sourceMessageIds"));
+    return ToolSchemas.object(properties, List.of());
   }
 
   @Override
@@ -71,14 +70,14 @@ public class CreateQuestionTool implements ToolHandler {
     }
     Set<Long> unique = Set.copyOf(sourceIds);
     Map<Long, MessageQuery.Message> visible = messages.findVisible(actor, unique);
-    if (visible == null || visible.size() != unique.size()) {
-      throw new ToolValidationException("来源消息不存在或不可访问");
+    if (visible == null || !visible.keySet().containsAll(unique)) {
+      throw new BusinessException(com.astra.common.error.ErrorCode.NOT_FOUND, "来源消息不存在或不可访问");
     }
   }
 
   @Override
   public ToolExecutionResult execute(ToolContext context, Map<String, Object> arguments) {
-    validate(context.actor(), arguments);
+    WriteArguments.check(this, context.actor(), arguments, false);
     Long eventId = ToolArgs.optLong(arguments, "eventId");
     String title = ToolArgs.optString(arguments, "title");
     String questionText = ToolArgs.optString(arguments, "questionText");
@@ -94,7 +93,7 @@ public class CreateQuestionTool implements ToolHandler {
       throw new ToolValidationException("创建问题单失败");
     }
     List<ToolReference> refs = new ArrayList<>();
-    refs.add(ToolReference.of(ToolRefType.QUESTION, created.id(), created.code()));
+    refs.add(new ToolReference(eventId, ToolRefType.QUESTION, created.id(), created.code()));
     Map<String, Object> data = new LinkedHashMap<>();
     Map<String, Object> q = new LinkedHashMap<>();
     q.put("id", created.id());
@@ -116,9 +115,8 @@ public class CreateQuestionTool implements ToolHandler {
     List<Long> sourceIds = ToolArgs.optLongList(arguments, "sourceMessageIds");
     StringBuilder text = new StringBuilder();
     text.append("eventId=").append(eventId == null ? "未关联" : eventId);
-    text.append("，标题=").append(ToolArgs.truncate(ToolArgs.optString(arguments, "title"), 60));
     text.append("，处理人=").append(assigneeId == null ? "待认领" : assigneeId);
-    text.append("，来源消息=").append(sourceIds);
+    text.append("，来源消息数=").append(sourceIds.size());
     return text.toString();
   }
 }
