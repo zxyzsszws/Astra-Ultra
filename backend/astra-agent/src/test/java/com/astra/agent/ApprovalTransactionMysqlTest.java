@@ -53,7 +53,6 @@ import com.astra.workbench.api.QuestionCommandService;
 import com.astra.workbench.api.WorkbenchQueryService;
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.file.Path;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.Clock;
@@ -82,7 +81,6 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.utility.MountableFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -112,26 +110,7 @@ class ApprovalTransactionMysqlTest {
     jdbcUrl = mysql.getJdbcUrl();
     username = mysql.getUsername();
     password = mysql.getPassword();
-    Path schema = Path.of("..", "..", "database", "01_schema.sql").toAbsolutePath().normalize();
-    assertThat(schema).exists();
-    mysql.copyFileToContainer(MountableFile.forHostPath(schema), "/tmp/astra-schema.sql");
-    var applied = mysql.execInContainer("sh", "-c",
-        "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysql --default-character-set=utf8mb4 -uroot "
-            + "< /tmp/astra-schema.sql");
-    assertThat(applied.getExitCode()).as(applied.getStderr()).isZero();
-    prepareApprovalFixture(jdbcUrl, username, password);
-  }
-
-  // Isolated Testcontainers fixture while the public Iter 3 snapshot is pending.
-  static void prepareApprovalFixture(String url, String user, String pwd) throws Exception {
-    try (var db = java.sql.DriverManager.getConnection(url, user, pwd);
-         var statement = db.createStatement();
-         var columns = statement.executeQuery(
-             "SHOW COLUMNS FROM agent_tool_approval LIKE 'approved_arguments'")) {
-      if (!columns.next()) {
-        statement.execute("ALTER TABLE agent_tool_approval ADD approved_arguments JSON NULL");
-      }
-    }
+    AgentMysqlSchema.migrate(mysql);
   }
 
   @AfterAll
@@ -267,7 +246,8 @@ class ApprovalTransactionMysqlTest {
       assertThatThrownBy(() ->
           f.approvals.confirm(f.actor, f.approval.id(), "req_mysql_decision_fail"))
           .isInstanceOf(IllegalStateException.class);
-      assertThat(f.count("SELECT COUNT(*) FROM agent_tool_approval WHERE decision IS NOT NULL"))
+      assertThat(f.count("SELECT COUNT(*) FROM agent_tool_approval WHERE decision IS NOT NULL "
+          + "OR approved_arguments IS NOT NULL"))
           .isZero();
       assertThat(f.toolStatus()).isEqualTo("PENDING_APPROVAL");
       assertThat(f.count("SELECT COUNT(*) FROM wb_question_thread")).isZero();
@@ -292,7 +272,8 @@ class ApprovalTransactionMysqlTest {
       assertThatThrownBy(() ->
           f.approvals.confirm(f.actor, f.approval.id(), "req_mysql_tool_race"))
           .isInstanceOf(com.astra.common.error.BusinessException.class);
-      assertThat(f.count("SELECT COUNT(*) FROM agent_tool_approval WHERE decision IS NOT NULL"))
+      assertThat(f.count("SELECT COUNT(*) FROM agent_tool_approval WHERE decision IS NOT NULL "
+          + "OR approved_arguments IS NOT NULL"))
           .isZero();
       assertThat(f.toolStatus()).isEqualTo("PENDING_APPROVAL");
       assertThat(f.count("SELECT COUNT(*) FROM wb_question_thread")).isZero();

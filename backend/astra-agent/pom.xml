@@ -51,5 +51,16 @@
       <artifactId>mysql</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- Run the application's approved migrations against the isolated MySQL fixtures. -->
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-mysql</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 </project>

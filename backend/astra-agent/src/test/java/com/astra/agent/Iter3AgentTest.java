@@ -18,6 +18,27 @@ class Iter3AgentTest {
       new AgentContextRef(CONVERSATION, 4));
 
   @Test
+  void overviewBatchesRespectTwentyUniqueEventsAndRevocation() {
+    var h = new AgentTestHarness();
+    var refs = new java.util.ArrayList<AgentContextRef>();
+    for (long id = 21; id >= 1; id--) {
+      h.workbench.events.put(id, new com.astra.workbench.api.WorkbenchQueryService.Event(
+          id, "E" + id, "事件", "测试", "跟进", List.of(), List.of(), List.of()));
+      refs.add(new AgentContextRef(EVENT, id));
+    }
+    assertThatThrownBy(() -> h.newSession("超限", refs)).isInstanceOf(BusinessException.class);
+    assertThat(h.workbench.overviewBatches).isEmpty();
+    var twenty = refs.subList(0, 20);
+    var session = h.newSession("批量", twenty);
+    assertThat(h.workbench.overviewBatches).containsExactly(twenty.stream().map(AgentContextRef::id).toList());
+    assertThat(h.workbench.analyses).isZero();
+    h.workbench.events.remove(12L);
+    assertThatThrownBy(() -> h.startRun(session.id(), "引用已撤权")).isInstanceOf(BusinessException.class);
+    assertThat(h.llm.requests).isEmpty();
+    assertThat(h.messages.findBySessionId(session.id())).isEmpty();
+  }
+
+  @Test
   void explicitlyClearingReplacesAllFourTypes() {
     var h = new AgentTestHarness();
     var session = h.newSession("四类", MIXED);

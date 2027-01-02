@@ -152,17 +152,9 @@ public final class AgentTestHarness {
     modelConfigs.save(new ModelConfig(0, "https://api.example.test/v1", "stub-model",
         cipher.encrypt(API_KEY), 0.3, 2048, 55, USER_ADMIN, now, now));
     this.registry = new ToolRegistry(List.of(
-        new com.astra.agent.tool.QueryWorkbenchTool(Optional.of((actor, criteria) -> {
-          var event = workbench.analyzeEvent(actor, EVENT_ID);
-          var task = event.tasks().get(0);
-          var fact = new com.astra.agent.tool.QueryWorkbenchTool.Fact(
-              com.astra.agent.tool.ToolRefType.TASK, task.id(), task.code(), event.id(),
-              task.text(), task.status());
-          return new com.astra.agent.tool.QueryWorkbenchTool.Page(List.of(fact), 1);
-        })),
+        new com.astra.agent.tool.QueryWorkbenchTool(workbench),
         new AnalyzeEventTool(workbench),
-        new SummarizeConversationTool(core, core, clock, llm, modelConfigService, json,
-            properties, core::visiblePageStub),
+        new SummarizeConversationTool(core, core, clock, llm, modelConfigService, json, properties),
         new DraftReplyTool(workbench, core, core),
         new CreateQuestionTool(workbench, workbench, core, core),
         new CreateTaskTool(workbench, workbench, core, core)));
@@ -473,7 +465,8 @@ public final class AgentTestHarness {
     public int pages;
     public Runnable afterPage = () -> {};
 
-    com.astra.agent.tool.MessagePages.Page visiblePageStub(CurrentUser actor, long conversationId,
+    @Override
+    public MessageQuery.Page visiblePage(CurrentUser actor, long conversationId,
         OffsetDateTime from, OffsetDateTime to, String cursor, int limit) {
       requireReadable(actor, conversationId);
       if (cursor == null) {
@@ -485,7 +478,7 @@ public final class AgentTestHarness {
       int end = Math.min(snapshot.size(), start + limit);
       pages++;
       afterPage.run();
-      return new com.astra.agent.tool.MessagePages.Page(snapshot.subList(start, end),
+      return new MessageQuery.Page(snapshot.subList(start, end),
           end == snapshot.size() ? null : String.valueOf(end), end < snapshot.size());
     }
 
@@ -534,8 +527,28 @@ public final class AgentTestHarness {
           "已定位空调故障", "更换压缩机", List.of(q), List.of(t), List.of(803L, 804L)));
     }
 
+    public final List<List<Long>> overviewBatches = new ArrayList<>();
+    public int analyses;
+
+    @Override
+    public Page queryWorkbench(CurrentUser actor, Criteria criteria) {
+      var event = events.get(EVENT_ID);
+      var task = event.tasks().get(0);
+      var fact = new Fact("TASK", task.id(), task.code(), event.id(), task.text(), task.status());
+      return new Page(List.of(fact), criteria.page(), criteria.pageSize(), 1, new Counts(1, 0, 1, 1));
+    }
+
+    @Override
+    public List<EventOverview> eventOverviews(CurrentUser actor, List<Long> ids) {
+      overviewBatches.add(List.copyOf(ids));
+      return ids.stream().filter(events::containsKey).map(events::get)
+          .map(e -> new EventOverview(e.id(), e.code(), e.title(), "", "", e.progressSummary(),
+              e.nextStep(), null, e.questions().size(), 0, e.tasks().size(), 0, List.of())).toList();
+    }
+
     @Override
     public Event analyzeEvent(CurrentUser actor, long eventId) {
+      analyses++;
       if (actor == null || actor.role() == CurrentUser.Role.ADMIN) {
         throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问事件");
       }

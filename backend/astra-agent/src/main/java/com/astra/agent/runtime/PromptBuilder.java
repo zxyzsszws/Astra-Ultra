@@ -1,6 +1,7 @@
 package com.astra.agent.runtime;
 
 import com.astra.agent.session.AgentContextRef;
+import com.astra.agent.session.AgentContextRefType;
 import com.astra.agent.session.AgentMessage;
 import com.astra.agent.session.MessageRole;
 import com.astra.agent.skill.Skill;
@@ -75,16 +76,18 @@ public class PromptBuilder {
     // Resolve every ref, including those whose descriptions will not fit.
     StringBuilder ids = new StringBuilder("工具参数使用下列内部数字 ID，禁止从业务编号推算。");
     StringBuilder details = new StringBuilder();
+    var events = VisibleEvents.require(workbench, actor, refs.stream()
+        .filter(ref -> ref.type() == AgentContextRefType.EVENT).map(AgentContextRef::id).toList());
     for (AgentContextRef ref : refs) {
       String line;
       switch (ref.type()) {
         case EVENT -> {
-          WorkbenchQueryService.Event event = workbench.analyzeEvent(actor, ref.id());
-          ids.append("\n事件 eventId=").append(event.id()).append(" 业务编号 ").append(event.code());
+          var event = events.get(ref.id());
+          ids.append("\n事件 eventId=").append(event.eventId()).append(" 业务编号 ").append(event.code());
           line = "事件 " + event.code() + "（" + event.title() + "）进展：" + safe(event.progressSummary())
               + "；下一步：" + safe(event.nextStep())
-              + "；问题数：" + event.questions().size() + "；任务数：" + event.tasks().size()
-              + "；证据消息内部 ID：" + event.evidenceMessageIds();
+              + "；问题数：" + event.questionCount() + "；任务数：" + event.taskCount()
+              + "；已完成任务数：" + event.completedTaskCount();
         }
         case QUESTION -> {
           WorkbenchQueryService.Question q = workbench.requireQuestion(actor, ref.id());

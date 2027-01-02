@@ -2,7 +2,9 @@
 
 ## 工作台上下文与分析
 
-服务端逐项验证最多 20 个引用的可见性。模型上下文先列出 eventId、questionId、conversationId、messageId 和对应业务编号，再在 4000 字符内补充详情。消息同时标注所属会话。业务编号仅供展示，例如 XM-1143 对应的 eventId 可以是 38，禁止从编号推算主键。
+服务端验证最多 20 个引用的可见性。事件由 `WorkbenchQueryService.eventOverviews` 按输入顺序去重、每批最多 20 个查询。缺失或撤权时拒绝使用旧内容。模型上下文先列出 eventId、questionId、conversationId、messageId 和对应业务编号，再在 4000 字符内补充详情。消息同时标注所属会话。业务编号仅供展示，例如 XM-1143 对应的 eventId 可以是 38，禁止从编号推算主键。
+
+`query_workbench` 由 Spring 注入 `WorkbenchQueryService`，直接调用 `queryWorkbench(actor, criteria)`。`EVENT`、`QUESTION`、`TASK` 共用工作台的分类、快捷条件、关键词与分页。`counts` 为分类和分页前的统计，`total` 为分类后的匹配数。引用取自返回的授权事实；TASK 必须有可见父事件，QUESTION 的父事件不可见时仅返回问题引用。回看时重新校验子项和父事件，禁止从回答文本生成引用。
 
 analyze_event 接收正整数 eventId、questionId，至少提供一个。模型端保留简单 object schema，参数说明标注二选一或同时提供，服务端继续执行校验和权限检查。结果中的 evidenceMessageIds 是可见证据消息的内部 ID。EventContextTest 用 Stub 从实际请求读取主键，运行真实工具并核对第二轮模型输入。
 
@@ -28,16 +30,16 @@ mvn -B "-Dastra.containers=true" "-Dapi.version=1.43" verify
 
 `astra.agent` 的模块默认值：`max-steps=16`（含最终回答）、`run-timeout-seconds=120`、`summary-timeout-seconds=900`、`summary-context-tokens=8192`、`summary-max-calls=2048`。审批等待独立计时 10 分钟。部署时核对应用层覆盖值和模型容量。`FullSummaryTest` 采用 4096 上下文的固定 2026-11 夹具，按 Stub 收到的请求重组 1,500 条正文并逐级检查归并关系；`ConversationSummaryTest` 覆盖快照、时间窗、断线、取消、撤权和累计预算。
 
-### 联调前置条件
+### 生产链路验证
 
-- 公共快照与 Flyway 需提供 `agent_tool_approval.approved_arguments`。容器测试只在隔离测试库缺列时补齐；该夹具不能替代公共迁移验收。
-- 范围读取依赖 #54 的 `MessageQuery.visiblePage`。旧 Core 缺少该方法时停止并标记部分覆盖，不回退到最近 N 条。指定消息继续使用 `findVisible`。
-- `query_workbench` 等待 #52 的公开签名和 #56 可见性联调。当前 `QueryWorkbenchTool.Query` 仅有测试替身，生产缺少适配器时返回查询不可用。可信引用来自服务端 `tool_result.refs`，任务引用必须带可见父事件。
+- 两套审批 MySQL 容器均由 Flyway 从空库执行 `astra-app/src/main/resources/db/migration` 下的正式迁移，验证 V3 `approved_arguments` 为可空 JSON。Agent 模块仅在测试作用域复用工程已有的 `flyway-core` 和 `flyway-mysql`。迁移、验证或列检查失败即测试失败。
+- 范围读取直接调用 `MessageQuery.visiblePage`。指定消息使用 `findVisible`。分页中断的独立反例验证 PARTIAL、禁止扩大范围和禁止写入。
+- `ProductionApprovalMysqlTest` 使用真实 Core、Workbench 和持久化实现，模型使用 Stub。覆盖三类工作台查询、四类上下文、双窗口互斥、编辑确认、并发与重放、批准提交后撤权、失败回滚及脱敏审计。
 
-`ProductionApprovalMysqlTest.rangeReaderRequiresStableCoreAndSummarizesC005WhenAvailable` 在旧 Core 上断言范围查询安全失败。在包含 #54 的版本上，测试会在隔离 MySQL 中导入 `database/02_seed_sample.sql`，以 U002 读取 C005 的 2026 年 11 月消息，核对每条实际送入 Stub 的完整正文、顺序、来源、归并关系及持久化覆盖结果。可在 `backend` 目录单独运行：
+`ProductionApprovalMysqlTest.stableCoreSummarizesEveryC005Message` 在隔离 MySQL 中导入 `database/02_seed_sample.sql`，以 U002 读取 C005 的 2026 年 11 月消息。用 SQL 升序基准核对 15 页、1,500 条实际送入 Stub 的完整正文、顺序、来源、同批重试及归并关系，要求持久化覆盖结果为 COMPLETE。可在 `backend` 目录单独运行：
 
 ```powershell
-mvn -B -pl astra-agent -am "-Dtest=ProductionApprovalMysqlTest#rangeReaderRequiresStableCoreAndSummarizesC005WhenAvailable" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dastra.containers=true" "-Dapi.version=1.43" test
+mvn -B -pl astra-agent -am "-Dtest=ProductionApprovalMysqlTest#stableCoreSummarizesEveryC005Message" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dastra.containers=true" "-Dapi.version=1.43" test
 ```
 
 ## 连续失败的终止条件

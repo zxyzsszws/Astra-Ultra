@@ -24,7 +24,6 @@ import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -54,7 +53,6 @@ public class SummarizeConversationTool implements ToolHandler {
       .comparing((Message m) -> m.sentAt().toInstant()).thenComparingLong(Message::id);
   private final ConversationQuery conversations;
   private final MessageQuery messages;
-  private final MessagePages pages;
   private final Clock clock;
   private final LlmClient llm;
   private final ModelConfigService models;
@@ -67,15 +65,8 @@ public class SummarizeConversationTool implements ToolHandler {
         return thread;
       });
 
-  @Autowired
   public SummarizeConversationTool(ConversationQuery conversations, MessageQuery messages,
       Clock clock, LlmClient llm, ModelConfigService models, ObjectMapper json, AgentProperties limits) {
-    this(conversations, messages, clock, llm, models, json, limits, MessagePages.core(messages));
-  }
-
-  public SummarizeConversationTool(ConversationQuery conversations, MessageQuery messages,
-      Clock clock, LlmClient llm, ModelConfigService models, ObjectMapper json, AgentProperties limits,
-      MessagePages pages) {
     this.conversations = conversations;
     this.messages = messages;
     this.clock = clock;
@@ -83,7 +74,6 @@ public class SummarizeConversationTool implements ToolHandler {
     this.models = models;
     this.json = json;
     this.limits = limits;
-    this.pages = pages;
     pool.allowCoreThreadTimeOut(true);
   }
 
@@ -204,7 +194,7 @@ public class SummarizeConversationTool implements ToolHandler {
       String cursor = null;
       do {
         check();
-        var page = pages.read(context.actor(), conversation, window.from(), window.to(), cursor, limit);
+        var page = messages.visiblePage(context.actor(), conversation, window.from(), window.to(), cursor, limit);
         cursor = page.nextCursor();
         if (page.items().size() > limit || page.hasMore() != (cursor != null)
             || cursor != null && (cursor.isBlank() || !cursors.add(cursor) || page.items().isEmpty())) {

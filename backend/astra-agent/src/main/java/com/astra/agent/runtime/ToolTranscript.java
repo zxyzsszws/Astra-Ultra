@@ -44,7 +44,7 @@ final class ToolTranscript {
       if (call.toolName() == ToolName.QUERY_WORKBENCH) {
         var result = partialResult(json, root);
         var data = result.putObject("data");
-        for (String key : java.util.List.of("page", "pageSize", "total")) {
+        for (String key : java.util.List.of("page", "pageSize", "total", "counts")) {
           data.set(key, root.path("data").path(key));
         }
         var items = data.putArray("items");

@@ -3,6 +3,7 @@ package com.astra.agent.runtime;
 import com.astra.agent.run.ToolCall;
 import com.astra.agent.run.ToolCallStatus;
 import com.astra.agent.session.AgentContextRef;
+import com.astra.agent.tool.QueryWorkbenchTool;
 import com.astra.agent.tool.SummarizeConversationTool;
 import com.astra.agent.tool.ToolName;
 import com.astra.agent.tool.ToolValidationException;
@@ -13,13 +14,14 @@ import com.astra.core.api.ConversationQuery;
 import com.astra.core.api.MessageQuery;
 import com.astra.workbench.api.WorkbenchQueryService;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /** Only server-resolved inputs and successful domain references grant model argument IDs. */
 final class RunReferences {
-  private final Set<Long> events = new HashSet<>();
+  private final Set<Long> events = new LinkedHashSet<>();
   private final Set<Long> questions = new HashSet<>();
   private final Set<Long> conversations = new HashSet<>();
   private final Set<Long> messages = new HashSet<>();
@@ -62,15 +64,26 @@ final class RunReferences {
           }
         }
       }
+      // A visible parent does not prove that its children are still readable. Recheck the
+      // scoped page in bulk. Only rows displaced by pagination need individual checks.
+      var page = new HashSet<Child>();
+      if (call.toolName() == ToolName.QUERY_WORKBENCH && !resultRefs.isEmpty()
+          && !"EVENT".equals(call.arguments().get("type"))) {
+        var criteria = QueryWorkbenchTool.criteria(call.arguments());
+        for (var item : wb.queryWorkbench(actor, criteria).items()) {
+          page.add(new Child(item.type(), item.id(), item.eventId()));
+        }
+      }
       for (Object obj : resultRefs) {
-        if (!(obj instanceof Map<?, ?> row) || !(row.get("id") instanceof Number n)) continue;
+        if (!(obj instanceof Map<?, ?> row) || !(row.get("id") instanceof Number n)) throw denied();
         long id = n.longValue();
         Long parent = row.get("eventId") instanceof Number p ? p.longValue() : null;
         if (parent != null) events.add(parent);
         switch (String.valueOf(row.get("type"))) {
           case "EVENT" -> events.add(id);
           case "QUESTION" -> {
-            if (parent == null) questions.add(id);
+            if (page.contains(new Child("QUESTION", id, parent))) verifiedQuestions.add(id);
+            else if (parent == null) questions.add(id);
             else {
               if (parents.computeIfAbsent(parent, key -> wb.analyzeEvent(actor, key))
                   .questions().stream().noneMatch(q -> q.id() == id)) throw denied();
@@ -80,14 +93,16 @@ final class RunReferences {
           case "CONVERSATION" -> conversations.add(id);
           case "MESSAGE" -> messages.add(id);
           case "TASK" -> {
-            if (parent == null || parents.computeIfAbsent(parent, key -> wb.analyzeEvent(actor, key)).tasks().stream()
-                .noneMatch(t -> t.id() == id)) throw denied();
+            if (parent == null) throw denied();
+            if (!page.contains(new Child("TASK", id, parent))
+                && parents.computeIfAbsent(parent, key -> wb.analyzeEvent(actor, key))
+                    .tasks().stream().noneMatch(t -> t.id() == id)) throw denied();
           }
           default -> throw denied();
         }
       }
     }
-    events.forEach(id -> parents.computeIfAbsent(id, key -> wb.analyzeEvent(actor, key)));
+    VisibleEvents.require(wb, actor, events);
     questions.forEach(id -> wb.requireQuestion(actor, id));
     questions.addAll(verifiedQuestions);
     conversations.forEach(id -> chat.requireReadable(actor, id));
@@ -101,6 +116,8 @@ final class RunReferences {
     }
     messages.addAll(evidence);
   }
+
+  private record Child(String type, long id, Long eventId) {}
 
   private static void verifyEvidence(long id, List<?> previous, CurrentUser actor,
       WorkbenchQueryService wb, Map<Long, WorkbenchQueryService.Event> parents, Set<Long> evidence) {

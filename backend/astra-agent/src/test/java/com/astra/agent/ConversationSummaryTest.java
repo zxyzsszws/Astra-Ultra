@@ -96,6 +96,22 @@ class ConversationSummaryTest {
   }
 
   @Test
+  void failedStablePageCannotFallBackToRecentMessagesOrStartAWrite() {
+    h.core.afterPage = () -> {
+      if (h.core.pages == 2) throw new IllegalStateException("分页不可用");
+    };
+    h.llm.enqueueToolCall("read", "summarize_conversation", "{\"conversationId\":4,\"range\":\"ALL\",\"limit\":1}");
+    h.llm.enqueueToolCall("never", "create_task", "{}");
+    long id = h.startWithEvidence(h.newSession().id(), "汇总并创建任务").runId();
+    assertThat(h.run(id).status()).isEqualTo(AgentRunStatus.FAILED);
+    assertThat(h.events(id).toString()).contains("state=PARTIAL", "readCount=1", "processedCount=0")
+        .doesNotContain("COMPLETE", "分页不可用");
+    assertThat(h.llm.callCount()).isOne();
+    assertThat(h.toolCalls.findByRunId(id)).hasSize(1);
+    assertThat(h.workbench.taskCreates).isEmpty();
+  }
+
+  @Test
   void budgetExhaustionAndInvalidReduceCitationFailClosed() {
     for (boolean exhaust : List.of(true, false)) {
       var test = new AgentTestHarness();

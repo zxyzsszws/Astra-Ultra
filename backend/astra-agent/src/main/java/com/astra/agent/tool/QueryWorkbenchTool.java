@@ -1,25 +1,19 @@
 package com.astra.agent.tool;
 
 import com.astra.common.security.CurrentUser;
+import com.astra.workbench.api.WorkbenchQueryService;
+import com.astra.workbench.api.WorkbenchQueryService.Criteria;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.springframework.stereotype.Component;
 
 /** W1 owns filtering, visibility, counts and ordering. No inference from assistant text. */
 @Component
 public class QueryWorkbenchTool implements ToolHandler {
-  public record Criteria(String type, String filter, String quickFilter, String q, int page, int pageSize) {}
-  public record Fact(ToolRefType type, long id, String code, Long eventId, String title, String status) {}
-  public record Page(List<Fact> items, long total) {}
-  public interface Query {
-    Page queryWorkbench(CurrentUser actor, Criteria criteria);
-  }
+  private final WorkbenchQueryService workbench;
 
-  private final Optional<Query> port;
-
-  public QueryWorkbenchTool(Optional<Query> port) {
-    this.port = port;
+  public QueryWorkbenchTool(WorkbenchQueryService workbench) {
+    this.workbench = workbench;
   }
 
   public ToolName name() { return ToolName.QUERY_WORKBENCH; }
@@ -42,19 +36,22 @@ public class QueryWorkbenchTool implements ToolHandler {
     ToolArgumentValidator.validate(inputSchema(), arguments);
   }
 
-  public ToolExecutionResult execute(ToolContext context, Map<String, Object> args) {
-    validate(context.actor(), args);
-    Criteria criteria = new Criteria((String) args.get("type"), (String) args.getOrDefault("filter", "mine"),
+  public static Criteria criteria(Map<String, Object> args) {
+    return new Criteria((String) args.get("type"), (String) args.getOrDefault("filter", "mine"),
         (String) args.get("quickFilter"), ToolArgs.optString(args, "q"),
         ((Number) args.getOrDefault("page", 1)).intValue(),
         ((Number) args.getOrDefault("pageSize", 20)).intValue());
-    Page page = port.orElseThrow(() -> new ToolValidationException("工作台查询暂不可用"))
-        .queryWorkbench(context.actor(), criteria);
+  }
+
+  public ToolExecutionResult execute(ToolContext context, Map<String, Object> args) {
+    validate(context.actor(), args);
+    var page = workbench.queryWorkbench(context.actor(), criteria(args));
     List<ToolReference> refs = page.items().stream()
-        .map(f -> new ToolReference(f.eventId(), f.type(), f.id(), f.code())).distinct().toList();
+        .map(f -> new ToolReference(f.eventId(), ToolRefType.valueOf(f.type()), f.id(), f.code()))
+        .toList();
     return ToolExecutionResult.ok("工作台匹配 " + page.total() + " 项",
-        Map.of("items", page.items(), "total", page.total(), "page", criteria.page(),
-            "pageSize", criteria.pageSize()), refs);
+        Map.of("items", page.items(), "total", page.total(), "page", page.page(),
+            "pageSize", page.pageSize(), "counts", page.counts()), refs);
   }
 
   public String summarizeArguments(Map<String, Object> arguments) { return "查询工作台"; }
